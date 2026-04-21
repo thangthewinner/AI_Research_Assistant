@@ -4,6 +4,11 @@ version = "0.1.0"
 requires-python = ">=3.11"
 description = "AI Research Assistant — automated research lifecycle"
 
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+
 dependencies = [
     "gradio>=4.44.0",
     "langgraph>=0.2.0",
@@ -36,4 +41,5 @@ dev = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
+    "pytest-asyncio>=0.24",
 ]
