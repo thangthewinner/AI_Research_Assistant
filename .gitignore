@@ -43,3 +43,12 @@ README.md
 
 # Claude
 CLAUDE.md
+
+# Ruff
+.ruff_cache/
+
+# Pytest
+.pytest_cache/
+
+# Mypy
+.mypy_cache/
