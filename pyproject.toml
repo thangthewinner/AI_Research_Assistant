@@ -1,0 +1,34 @@
+[project]
+name = "ai-research-assistant"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "AI Research Assistant — automated research lifecycle"
+
+dependencies = [
+    "gradio>=4.44.0",
+    "langgraph>=0.2.0",
+    "langchain>=0.3.0",
+    "langchain-core>=0.3.0",
+    "litellm>=1.40.0",
+    "chromadb>=0.5.0",
+    "sentence-transformers>=3.0.0",
+    "sqlalchemy>=2.0.0",
+    "arxiv>=2.1.0",
+    "requests>=2.31.0",
+    "httpx>=0.27.0",
+    "docker>=7.0.0",
+    "numpy>=1.26.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "python-dotenv>=1.0.0",
+    "aiofiles>=23.2.0",
+    "psutil>=5.9.0",
+    "tiktoken>=0.7.0",
+    "langgraph-checkpoint-sqlite>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+]

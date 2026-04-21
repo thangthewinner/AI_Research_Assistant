@@ -1,3 +1,39 @@
-.claude
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Project runtime
+workspaces/*/
+!workspaces/.gitkeep
+
+# OS
+.DS_Store
+
+# Serena
+.serena/
+
+# Claude
+.claude/
+
+# Docs
 docs/
+
+# Plans
 plans/
+
+# README
+README.md
+
+# Claude
+CLAUDE.md
