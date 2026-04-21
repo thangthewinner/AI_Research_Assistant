@@ -26,6 +26,12 @@ workspaces/*/
 # Claude
 .claude/
 
+# Agents
+.agents/
+
+# Gemini
+.gemini/
+
 # Docs
 docs/
 
