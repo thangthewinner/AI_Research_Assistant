@@ -4,9 +4,10 @@ Tests for Phase 6 — Gradio UI layer (state_helpers + event_handlers).
 All external dependencies (database, filesystem, orchestrator) are mocked.
 No Gradio server is started — functions are tested directly.
 """
+
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -20,6 +21,7 @@ import pytest
 def session():
     """Return a fresh default session dict."""
     from app.ui.state_helpers import DEFAULT_SESSION
+
     return DEFAULT_SESSION.copy()
 
 
@@ -34,7 +36,12 @@ class TestLoadProjects:
         with patch("app.ui.state_helpers.get_db") as mock_db:
             cursor = MagicMock()
             cursor.fetchall.return_value = [
-                {"name": "P1", "topic": "T1", "status": "idle", "created_at": "2024-01-01"},
+                {
+                    "name": "P1",
+                    "topic": "T1",
+                    "status": "idle",
+                    "created_at": "2024-01-01",
+                },
             ]
             conn = MagicMock()
             conn.execute.return_value = cursor
@@ -61,9 +68,11 @@ class TestLoadProjects:
 
 class TestCreateProject:
     def test_returns_pid_and_rows(self):
-        with patch("app.ui.state_helpers.get_db") as mock_db, \
-             patch("app.ui.state_helpers.create_workspace") as mock_ws, \
-             patch("app.ui.state_helpers.load_projects") as mock_lp:
+        with (
+            patch("app.ui.state_helpers.get_db") as mock_db,
+            patch("app.ui.state_helpers.create_workspace") as mock_ws,
+            patch("app.ui.state_helpers.load_projects") as mock_lp,
+        ):
             mock_ws.return_value = "/workspaces/test-uuid"
             mock_lp.return_value = [["MyProj", "Topic", "idle", "2024-01-01"]]
             conn = MagicMock()
@@ -81,53 +90,74 @@ class TestCreateProject:
 
 class TestGetFileContent:
     def test_returns_content_and_language(self):
-        with patch("app.ui.state_helpers.get_settings") as mock_s, \
-             patch("app.tools.filesystem_tool.read_file") as mock_rf:
+        with (
+            patch("app.ui.state_helpers.get_settings") as mock_s,
+            patch(
+                "app.tools.filesystem_tool.read_file", new_callable=AsyncMock
+            ) as mock_rf,
+        ):
             mock_s.return_value.workspace_root = "/ws"
-            # Patch asyncio.run at top level to avoid running actual coroutine
-            with patch("asyncio.run", return_value="# Hello"):
-                from app.ui.state_helpers import get_file_content
+            mock_rf.return_value = "# Hello"
+            from app.ui.state_helpers import get_file_content
 
-                content, lang = get_file_content("notes/readme.md", "proj-uuid")
+            content, lang = get_file_content("notes/readme.md", "proj-uuid")
             assert content == "# Hello"
             assert lang == "markdown"
 
     def test_python_file_language(self):
-        with patch("app.ui.state_helpers.get_settings") as mock_s:
+        with (
+            patch("app.ui.state_helpers.get_settings") as mock_s,
+            patch(
+                "app.tools.filesystem_tool.read_file", new_callable=AsyncMock
+            ) as mock_rf,
+        ):
             mock_s.return_value.workspace_root = "/ws"
-            with patch("asyncio.run", return_value="print('hi')"):
-                from app.ui.state_helpers import get_file_content
+            mock_rf.return_value = "print('hi')"
+            from app.ui.state_helpers import get_file_content
 
-                _, lang = get_file_content("code/main.py", "proj-uuid")
+            _, lang = get_file_content("code/main.py", "proj-uuid")
             assert lang == "python"
 
     def test_file_not_found(self):
-        with patch("app.ui.state_helpers.get_settings") as mock_s:
+        with (
+            patch("app.ui.state_helpers.get_settings") as mock_s,
+            patch(
+                "app.tools.filesystem_tool.read_file", new_callable=AsyncMock
+            ) as mock_rf,
+        ):
             mock_s.return_value.workspace_root = "/ws"
-            with patch("asyncio.run", side_effect=FileNotFoundError("nope")):
-                from app.ui.state_helpers import get_file_content
+            mock_rf.side_effect = FileNotFoundError("nope")
+            from app.ui.state_helpers import get_file_content
 
-                content, lang = get_file_content("missing.md", "proj-uuid")
+            content, lang = get_file_content("missing.md", "proj-uuid")
             assert "not found" in content.lower()
 
     def test_path_traversal(self):
-        with patch("app.ui.state_helpers.get_settings") as mock_s:
+        with (
+            patch("app.ui.state_helpers.get_settings") as mock_s,
+            patch(
+                "app.tools.filesystem_tool.read_file", new_callable=AsyncMock
+            ) as mock_rf,
+        ):
             mock_s.return_value.workspace_root = "/ws"
-            with patch("asyncio.run", side_effect=ValueError("path traversal")):
-                from app.ui.state_helpers import get_file_content
+            mock_rf.side_effect = ValueError("path traversal")
+            from app.ui.state_helpers import get_file_content
 
-                content, _ = get_file_content("../../etc/passwd", "proj-uuid")
+            content, _ = get_file_content("../../etc/passwd", "proj-uuid")
             assert "denied" in content.lower()
 
 
 class TestIsImageFile:
-    @pytest.mark.parametrize("path,expected", [
-        ("figure.png", True),
-        ("chart.jpg", True),
-        ("doc.md", False),
-        ("code.py", False),
-        ("photo.JPEG", True),
-    ])
+    @pytest.mark.parametrize(
+        "path,expected",
+        [
+            ("figure.png", True),
+            ("chart.jpg", True),
+            ("doc.md", False),
+            ("code.py", False),
+            ("photo.JPEG", True),
+        ],
+    )
     def test_extensions(self, path, expected):
         from app.ui.state_helpers import is_image_file
 
@@ -170,6 +200,7 @@ class TestHandleCreateProject:
 class TestHandleRowSelect:
     def test_opens_project_and_updates_session(self, session):
         import pandas as pd
+
         table_data = pd.DataFrame(
             [["MyProject", "ML topic", "idle", "2024-01-01"]],
             columns=["Name", "Topic", "Status", "Created At"],
@@ -177,8 +208,10 @@ class TestHandleRowSelect:
         evt = MagicMock()
         evt.index = [0]
 
-        with patch("app.ui.event_handlers.get_project_by_name") as mock_gpn, \
-             patch("app.ui.event_handlers.load_message_history", return_value=[]):
+        with (
+            patch("app.ui.event_handlers.get_project_by_name") as mock_gpn,
+            patch("app.ui.event_handlers.load_message_history", return_value=[]),
+        ):
             mock_gpn.return_value = {
                 "uuid": "proj-uuid",
                 "name": "MyProject",
@@ -212,8 +245,10 @@ class TestRefreshFileList:
 
     def test_with_project_returns_choices(self, session):
         session["project_uuid"] = "proj-123"
-        with patch("app.ui.event_handlers.list_workspace_files") as mock_ls, \
-             patch("app.ui.event_handlers.get_settings") as mock_s:
+        with (
+            patch("app.ui.event_handlers.list_workspace_files") as mock_ls,
+            patch("app.ui.event_handlers.get_settings") as mock_s,
+        ):
             mock_s.return_value.workspace_root = "/ws"
             mock_ls.return_value = [
                 {"path": "search_results/papers.json"},
@@ -270,7 +305,10 @@ class TestHandleApprove:
             new_session, new_history, visibility = handle_approve(session, history)
 
         MockGM.return_value.approve.assert_called_once_with("gate-uuid")
-        assert "pending_gate_uuid" not in new_session or new_session["pending_gate_uuid"] is None
+        assert (
+            "pending_gate_uuid" not in new_session
+            or new_session["pending_gate_uuid"] is None
+        )
         assert any("approved" in str(m).lower() for m in new_history)
         assert visibility["visible"] is False
 
@@ -291,6 +329,8 @@ class TestHandleReject:
 
             new_session, new_history, visibility = handle_reject(session, history)
 
-        MockGM.return_value.reject.assert_called_once_with("gate-uuid", feedback="Rejected via UI")
+        MockGM.return_value.reject.assert_called_once_with(
+            "gate-uuid", feedback="Rejected via UI"
+        )
         assert any("rejected" in str(m).lower() for m in new_history)
         assert visibility["visible"] is False

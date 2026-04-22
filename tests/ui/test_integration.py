@@ -8,9 +8,10 @@ Verifies that:
 4. user message is persisted before streaming starts
 5. handle_row_select / handle_open_project now return 3-tuple with history
 """
+
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -37,16 +38,17 @@ class TestWorkspaceRootPropagated:
     async def test_run_agent_receives_workspace_root_from_settings(self, session):
         session["project_uuid"] = "proj-123"
 
-        mock_run_agent = AsyncMock()
+        captured: dict = {}
 
-        async def _side_effect(*args, **kwargs):
+        async def _run_agent_stub(*args, **kwargs):
+            captured.update(kwargs)
             yield "chunk"
 
-        mock_run_agent.side_effect = _side_effect
-
-        with patch("app.ui.event_handlers.run_agent", mock_run_agent), \
-             patch("app.ui.event_handlers.get_settings") as mock_s, \
-             patch("app.ui.event_handlers.persist_message"):
+        with (
+            patch("app.ui.event_handlers.run_agent", _run_agent_stub),
+            patch("app.ui.event_handlers.get_settings") as mock_s,
+            patch("app.ui.event_handlers.persist_message"),
+        ):
             mock_s.return_value.workspace_root = "/custom/workspaces"
             from app.ui.event_handlers import handle_send
 
@@ -55,9 +57,7 @@ class TestWorkspaceRootPropagated:
                 results.append(item)
 
         # Verify run_agent was called with workspace_root kwarg
-        mock_run_agent.assert_called_once()
-        call_kwargs = mock_run_agent.call_args.kwargs
-        assert call_kwargs.get("workspace_root") == "/custom/workspaces"
+        assert captured.get("workspace_root") == "/custom/workspaces"
 
 
 # ---------------------------------------------------------------------------
@@ -108,9 +108,15 @@ class TestLoadMessageHistory:
         evt = MagicMock()
         evt.index = [0]
 
-        with patch("app.ui.event_handlers.get_project_by_name") as mock_gpn, \
-             patch("app.ui.event_handlers.load_message_history") as mock_lmh:
-            mock_gpn.return_value = {"uuid": "proj-uuid", "name": "MyProject", "topic": "ML topic"}
+        with (
+            patch("app.ui.event_handlers.get_project_by_name") as mock_gpn,
+            patch("app.ui.event_handlers.load_message_history") as mock_lmh,
+        ):
+            mock_gpn.return_value = {
+                "uuid": "proj-uuid",
+                "name": "MyProject",
+                "topic": "ML topic",
+            }
             mock_lmh.return_value = [{"role": "user", "content": "hello"}]
 
             from app.ui.event_handlers import handle_row_select
@@ -129,9 +135,15 @@ class TestLoadMessageHistory:
             columns=["Name", "Topic", "Status", "Created At"],
         )
 
-        with patch("app.ui.event_handlers.get_project_by_name") as mock_gpn, \
-             patch("app.ui.event_handlers.load_message_history") as mock_lmh:
-            mock_gpn.return_value = {"uuid": "proj-uuid", "name": "MyProject", "topic": "ML topic"}
+        with (
+            patch("app.ui.event_handlers.get_project_by_name") as mock_gpn,
+            patch("app.ui.event_handlers.load_message_history") as mock_lmh,
+        ):
+            mock_gpn.return_value = {
+                "uuid": "proj-uuid",
+                "name": "MyProject",
+                "topic": "ML topic",
+            }
             mock_lmh.return_value = []
 
             from app.ui.event_handlers import handle_open_project
@@ -172,7 +184,11 @@ class TestProjectStatusTracking:
             state = {
                 "project_uuid": "proj-123",
                 "context_variables": {"agent_run_uuid": "run-abc"},
-                "result": {"type": "failed", "failure_reason": "timeout", "output_files": []},
+                "result": {
+                    "type": "failed",
+                    "failure_reason": "timeout",
+                    "output_files": [],
+                },
                 "current_step": "",
             }
             save_error(state)
@@ -194,9 +210,11 @@ class TestUserMessagePersisted:
         async def _gen(*args, **kwargs):
             yield "ok"
 
-        with patch("app.ui.event_handlers.run_agent", side_effect=_gen), \
-             patch("app.ui.event_handlers.get_settings") as mock_s, \
-             patch("app.ui.event_handlers.persist_message") as mock_pm:
+        with (
+            patch("app.ui.event_handlers.run_agent", side_effect=_gen),
+            patch("app.ui.event_handlers.get_settings") as mock_s,
+            patch("app.ui.event_handlers.persist_message") as mock_pm,
+        ):
             mock_s.return_value.workspace_root = "/ws"
 
             from app.ui.event_handlers import handle_send
@@ -204,5 +222,10 @@ class TestUserMessagePersisted:
             async for _ in handle_send("analyze data", "@data-analysis", [], session):
                 pass
 
-        user_calls = [c for c in mock_pm.call_args_list if c.kwargs.get("role") == "user" or (len(c.args) >= 4 and c.args[3] == "user")]
+        user_calls = [
+            c
+            for c in mock_pm.call_args_list
+            if c.kwargs.get("role") == "user"
+            or (len(c.args) >= 4 and c.args[3] == "user")
+        ]
         assert len(user_calls) >= 1
