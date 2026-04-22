@@ -3,12 +3,6 @@ name = "ai-research-assistant"
 version = "0.1.0"
 requires-python = ">=3.11"
 description = "AI Research Assistant — automated research lifecycle"
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-testpaths = ["tests"]
-pythonpath = ["."]
-
 dependencies = [
     "gradio>=4.44.0",
     "langgraph>=0.2.0",
@@ -30,6 +24,14 @@ dependencies = [
     "psutil>=5.9.0",
     "tiktoken>=0.7.0",
     "langgraph-checkpoint-sqlite>=2.0.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "integration: marks tests that exercise integration-level behavior",
 ]
 
 [project.optional-dependencies]
