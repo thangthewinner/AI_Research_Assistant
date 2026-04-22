@@ -29,8 +29,6 @@ def create_app() -> gr.Blocks:
 
     with gr.Blocks(
         title="AI Research Assistant",
-        theme=gr.themes.Soft(primary_hue="indigo", neutral_hue="slate"),
-        css=".gradio-container { max-width: 1440px !important; margin: 0 auto; }",
     ) as demo:
 
         gr.Markdown(

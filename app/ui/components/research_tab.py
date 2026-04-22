@@ -22,10 +22,6 @@ def build_research_tab(session: gr.State) -> dict:  # noqa: ARG001
                 chatbot = gr.Chatbot(
                     label="Research Chat",
                     height=500,
-                    type="messages",
-                    show_copy_button=True,
-                    bubble_full_width=False,
-                    avatar_images=(None, "🤖"),
                     placeholder="Select a project and an agent, then type a task description.",
                 )
 

@@ -142,12 +142,18 @@ def init_db(engine: Engine | None = None) -> None:
         conn.commit()
 
 
+import sqlite3
+
 def get_db():
     """Return a raw connection for direct SQL queries."""
     engine = get_engine()
-    conn = engine.raw_connection()
+    db_path = engine.url.database
+    
+    # Create an independent connection to avoid mutating the SQLAlchemy pool's DBAPI connections
+    conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.row_factory = _dict_factory
+    
     return conn
 
 
