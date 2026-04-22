@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+
+from app.agents._helpers import (
+    extract_key_results,
+    format_refs,
+    llm_call,
+    query_paper_memory,
+    workspace_root,
+)
+from app.agents.base import case_not_resolved, case_partial, case_resolved
+from app.agents.prompts import format_prompt, load_prompt
+from app.agents.state import AgentState
+from app.core.config import get_settings
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _build_paper_summary(state: AgentState) -> str:
+    cv = state["context_variables"]
+    parts = [
+        f"Topic: {state['project_topic']}",
+        f"Method: {cv.get('methodology_content', '')[:500]}",
+        f"Key results: {extract_key_results(cv.get('results', {}))}",
+    ]
+    return "\n".join(parts)
+
+
+async def _write_section_node(
+    state: AgentState, section_name: str, **prompt_kwargs: str
+) -> AgentState:
+    """Generic section writer — loads prompt, calls LLM, writes .tex file."""
+    settings = get_settings()
+    prompt = load_prompt("paper_writing", section_name)
+    try:
+        p = format_prompt(prompt, **prompt_kwargs)
+    except KeyError as exc:
+        raise ValueError(
+            f"Prompt '{section_name}' missing placeholder {exc}. "
+            f"Update caller kwargs or paper_writing.yaml."
+        ) from exc
+    content = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+
+    latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
+    from app.tools.latex_tool import write_section
+
+    write_section(latex_dir, section_name, content)
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            f"{section_name}_content": content,
+        },
+        "current_step": f"write_{section_name}",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------------------
+
+
+async def _load_inputs(state: AgentState) -> AgentState:
+    from app.tools.filesystem_tool import read_file
+
+    ws_root = workspace_root(state["workspace_path"])
+    pid = state["project_uuid"]
+
+    async def _try(path: str) -> str:
+        try:
+            return await read_file(pid, path, ws_root)
+        except FileNotFoundError:
+            return ""
+
+    method_design = await _try("user_data/method_design.md")
+    survey_summary = await _try("search_results/survey_summary.md")
+    results_raw = await _try("notebook/results.json")
+
+    results: dict = {}
+    if results_raw:
+        try:
+            results = json.loads(results_raw)
+        except json.JSONDecodeError:
+            pass
+
+    papers_raw = await _try("search_results/papers.json")
+    papers: list[dict] = []
+    if papers_raw:
+        try:
+            papers = json.loads(papers_raw)
+        except json.JSONDecodeError:
+            pass
+
+    figures_dir = os.path.join(state["workspace_path"], "figures")
+    figures = os.listdir(figures_dir) if os.path.isdir(figures_dir) else []
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "method_design": method_design,
+            "survey_summary": survey_summary,
+            "results": results,
+            "papers": papers,
+            "figures_list": figures,
+        },
+        "current_step": "load_inputs",
+    }
+
+
+async def _assemble_latex(state: AgentState) -> AgentState:
+    from app.tools.latex_tool import copy_template_to_project, generate_bib
+
+    latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
+    os.makedirs(latex_dir, exist_ok=True)
+
+    # Copy bundled template if it exists
+    template_dir = os.path.join(os.path.dirname(__file__), "..", "templates", "latex")
+    if os.path.isdir(template_dir):
+        copy_template_to_project(template_dir, latex_dir)
+        main_tex = os.path.join(latex_dir, "main.tex")
+        if os.path.isfile(main_tex):
+            with open(main_tex) as f:
+                content = f.read()
+            content = content.replace(
+                "PAPER_TITLE", state["project_topic"] or "AI Research Assistant"
+            )
+            with open(main_tex, "w") as f:
+                f.write(content)
+
+    # Generate bib
+    papers: list[dict] = state["context_variables"].get("papers", [])
+    if papers:
+        generate_bib(papers, latex_dir)
+
+    return {**state, "current_step": "assemble_latex"}
+
+
+async def _compile_pdf(state: AgentState) -> AgentState:
+    from app.tools.latex_tool import compile_pdf
+
+    settings = get_settings()
+    latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
+    deliverables_dir = os.path.join(state["workspace_path"], "deliverables")
+    os.makedirs(deliverables_dir, exist_ok=True)
+
+    success = False
+    log = ""
+    for _attempt in range(3):
+        success, log = compile_pdf(latex_dir, compiler=settings.latex_compiler)
+        if success:
+            pdf_src = os.path.join(latex_dir, "main.pdf")
+            pdf_dst = os.path.join(deliverables_dir, "paper.pdf")
+            if os.path.exists(pdf_src):
+                shutil.copy2(pdf_src, pdf_dst)
+            break
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "pdf_success": success,
+            "compile_log": log,
+        },
+        "current_step": "compile_pdf",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+async def run(state: AgentState) -> AgentState:  # noqa: C901
+    """Paper Writing agent — writes all LaTeX sections sequentially then compiles PDF."""
+    try:
+        state = await _load_inputs(state)
+        cv = state["context_variables"]
+
+        # ── Section writing (in SDD-mandated order) ────────────────────────
+        state = await _write_section_node(
+            state,
+            "methodology",
+            method_design_content=cv.get("method_design", "")[:3000],
+            references_list=format_refs(cv.get("papers", [])),
+        )
+        cv = state["context_variables"]
+
+        pm_related = query_paper_memory(state, "related work survey background")
+        state = await _write_section_node(
+            state,
+            "related_work",
+            project_topic=state["project_topic"],
+            paper_memory_results=pm_related,
+            survey_summary=cv.get("survey_summary", "")[:2000],
+        )
+        cv = state["context_variables"]
+
+        state = await _write_section_node(
+            state,
+            "experiments",
+            results_json=json.dumps(cv.get("results", {}))[:2000],
+            figures_list=", ".join(cv.get("figures_list", [])),
+            method_summary=cv.get("methodology_content", "")[:1000],
+        )
+        cv = state["context_variables"]
+
+        state = await _write_section_node(
+            state,
+            "introduction",
+            project_topic=state["project_topic"],
+            method_summary=cv.get("methodology_content", "")[:1000],
+            key_results=extract_key_results(cv.get("results", {})),
+        )
+        cv = state["context_variables"]
+
+        state = await _write_section_node(
+            state,
+            "conclusion",
+            method_summary=cv.get("methodology_content", "")[:1000],
+            key_results=extract_key_results(cv.get("results", {})),
+        )
+
+        state = await _write_section_node(
+            state,
+            "abstract",
+            paper_summary=_build_paper_summary(state),
+        )
+
+        state = await _assemble_latex(state)
+        state = await _compile_pdf(state)
+
+        cv = state["context_variables"]
+        section_files = [
+            "writing_space/latex/sections/methodology.tex",
+            "writing_space/latex/sections/related_work.tex",
+            "writing_space/latex/sections/experiments.tex",
+            "writing_space/latex/sections/introduction.tex",
+            "writing_space/latex/sections/conclusion.tex",
+            "writing_space/latex/sections/abstract.tex",
+        ]
+
+        if cv.get("pdf_success"):
+            return case_resolved(
+                state,
+                "Paper written and PDF compiled successfully.",
+                section_files + ["deliverables/paper.pdf"],
+            )
+        return case_partial(
+            state,
+            "LaTeX sections written but PDF compilation failed.",
+            f"Compiler log (last 300 chars): {cv.get('compile_log', '')[-300:]}",
+            section_files,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return case_not_resolved(state, f"Paper Writing failed: {exc}")
+
+
+# Register
+from app.agents import registry  # noqa: E402
+
+registry.register("paper_writing", run)

@@ -81,7 +81,7 @@ def check_result(state: AgentState) -> str:
 
 
 def save_run(state: AgentState) -> AgentState:
-    """Save successful/failed run to DB."""
+    """Save successful/failed run to DB and reset project status."""
     db = get_db()
     result = state.get("result")
     agent_run_uuid = state["context_variables"].get("agent_run_uuid", "")
@@ -95,12 +95,15 @@ def save_run(state: AgentState) -> AgentState:
                 agent_run_uuid,
             ),
         )
+        db.execute(
+            "UPDATE projects SET status='idle' WHERE uuid=?", (state["project_uuid"],)
+        )
         db.commit()
     return {**state, "current_step": "save_run"}
 
 
 def save_error(state: AgentState) -> AgentState:
-    """Save failed run to DB when retries are exhausted."""
+    """Save failed run to DB when retries are exhausted and reset project status."""
     db = get_db()
     result = state.get("result")
     agent_run_uuid = state["context_variables"].get("agent_run_uuid", "")
@@ -109,7 +112,10 @@ def save_error(state: AgentState) -> AgentState:
             "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
             (result.get("failure_reason", "Unknown failure"), agent_run_uuid),
         )
-        db.commit()
+    db.execute(
+        "UPDATE projects SET status='idle' WHERE uuid=?", (state["project_uuid"],)
+    )
+    db.commit()
     return {**state, "current_step": "save_error"}
 
 
@@ -158,6 +164,8 @@ async def run_agent(
         "INSERT INTO agent_runs (uuid, project_uuid, agent_name, status, input_payload) VALUES (?,?,?,?,?)",
         (run_uuid, project_uuid, agent_name, "running", task_input),
     )
+    # Mark project as actively running
+    db.execute("UPDATE projects SET status='running' WHERE uuid=?", (project_uuid,))
     db.commit()
 
     state: AgentState = {

@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+
+from app.agents._helpers import llm_call, strip_code_fences, workspace_root
+from app.agents.base import case_not_resolved, case_resolved
+from app.agents.prompts import format_prompt, load_prompt
+from app.agents.state import AgentState
+from app.core.config import get_settings
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _parse_sections(raw: str) -> list[str]:
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group()).get("sections", [])
+        except json.JSONDecodeError:
+            pass
+    return ["overview", "distributions", "correlations", "missing_values", "outliers"]
+
+
+def _has_error(output: str) -> bool:
+    return any(kw in output for kw in ("Traceback", "Error:", "[TIMEOUT", "SyntaxError"))
+
+
+# ---------------------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------------------
+
+
+async def _read_dataset(state: AgentState) -> AgentState:
+    """Validate dataset path and extract schema preview."""
+    from app.core.config import get_settings
+    from app.core.workspace import resolve_safe_path
+    from app.tools.execution.uv_executor import uv_run
+
+    settings = get_settings()
+    dataset_rel = state["task_input"].strip()
+
+    try:
+        dataset_abs = resolve_safe_path(
+            state["project_uuid"], dataset_rel, settings.workspace_root
+        )
+    except ValueError as exc:
+        return case_not_resolved(state, f"Invalid dataset path: {exc}")  # type: ignore[return-value]
+
+    if not os.path.exists(dataset_abs):
+        return case_not_resolved(state, f"Dataset file not found: {dataset_rel}")  # type: ignore[return-value]
+
+    preview_code = f"""
+import pandas as pd, json, sys
+try:
+    df = pd.read_csv({dataset_abs!r})
+    info = {{
+        "shape": list(df.shape),
+        "columns": list(df.columns),
+        "dtypes": {{c: str(t) for c, t in df.dtypes.items()}},
+        "nulls": df.isnull().sum().to_dict(),
+        "head": df.head(3).to_dict(orient='records'),
+    }}
+    print(json.dumps(info))
+except Exception as e:
+    print(json.dumps({{"error": str(e)}}))
+"""
+    output_chunks: list[str] = []
+    async for chunk in uv_run(preview_code, state["workspace_path"], timeout=30):
+        output_chunks.append(chunk)
+    raw = "".join(output_chunks)
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    schema: dict = json.loads(m.group()) if m else {}
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "dataset_path": dataset_abs,
+            "dataset_rel": dataset_rel,
+            "schema": schema,
+        },
+        "current_step": "read_dataset",
+    }
+
+
+async def _plan_analysis(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    prompt = load_prompt("data_analysis", "plan_analysis")
+    p = format_prompt(
+        prompt,
+        dataset_path=cv.get("dataset_rel", ""),
+        schema_preview=json.dumps(cv.get("schema", {}))[:800],
+    )
+    raw = llm_call(settings.llm_model_fast, p["system"], p["user"])
+    sections = _parse_sections(raw)
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "sections": sections,
+        },
+        "current_step": "plan_analysis",
+    }
+
+
+async def _execute_sections(state: AgentState) -> AgentState:
+    from app.tools.execution.uv_executor import uv_run
+    from app.tools.validation.code_validator import validate_code
+
+    settings = get_settings()
+    cv = state["context_variables"]
+    sections: list[str] = cv.get("sections", [])
+    section_outputs: list[dict] = []
+
+    for section in sections:
+        prompt = load_prompt("data_analysis", "generate_eda_code")
+        p = format_prompt(
+            prompt,
+            section_name=section,
+            # Use absolute path so LLM-generated code can locate the file regardless of CWD
+            dataset_path=cv.get("dataset_path", cv.get("dataset_rel", "")),
+            schema=json.dumps(cv.get("schema", {}))[:600],
+        )
+        code = strip_code_fences(
+            llm_call(settings.llm_model_fast, p["system"], p["user"])
+        )
+
+        vr = validate_code(code)
+        if not vr.valid:
+            section_outputs.append(
+                {"section": section, "output": f"VALIDATION_FAILED: {vr.errors}", "success": False}
+            )
+            continue
+
+        output_chunks: list[str] = []
+        async for chunk in uv_run(code, state["workspace_path"], timeout=120):
+            output_chunks.append(chunk)
+        output = "".join(output_chunks)
+        success = not _has_error(output)
+        section_outputs.append({"section": section, "output": output[:2000], "success": success})
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "section_outputs": section_outputs,
+        },
+        "current_step": "execute_sections",
+    }
+
+
+async def _write_report(state: AgentState) -> AgentState:
+    from app.tools.filesystem_tool import write_file
+
+    cv = state["context_variables"]
+    ws_root = workspace_root(state["workspace_path"])
+    pid = state["project_uuid"]
+
+    # List figures generated
+    figures_dir = os.path.join(state["workspace_path"], "figures")
+    figures = [f for f in os.listdir(figures_dir) if f.startswith("eda_")] if os.path.isdir(figures_dir) else []
+
+    lines = [f"# EDA Report\n\n**Dataset:** {cv.get('dataset_rel', '')}\n"]
+    schema = cv.get("schema", {})
+    if schema:
+        lines.append(f"**Shape:** {schema.get('shape', 'N/A')}  \n")
+        lines.append(f"**Columns:** {', '.join(str(c) for c in schema.get('columns', []))}\n")
+
+    for so in cv.get("section_outputs", []):
+        icon = "✓" if so.get("success") else "✗"
+        lines.append(f"\n## {icon} {so['section']}\n")
+        lines.append(f"```\n{so['output'][:800]}\n```\n")
+
+    if figures:
+        lines.append("\n## Figures\n")
+        for fig in figures:
+            lines.append(f"![{fig}](../figures/{fig})\n")
+
+    await write_file(pid, "deliverables/eda_report.md", "\n".join(lines), ws_root)
+
+    # stats.json
+    stats = {
+        "dataset": cv.get("dataset_rel", ""),
+        "schema": cv.get("schema", {}),
+        "sections_run": len(cv.get("section_outputs", [])),
+        "sections_success": sum(1 for s in cv.get("section_outputs", []) if s.get("success")),
+        "figures": figures,
+    }
+    await write_file(
+        pid,
+        "deliverables/stats.json",
+        json.dumps(stats, indent=2, ensure_ascii=False),
+        ws_root,
+    )
+    return {**state, "current_step": "write_report"}
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+async def run(state: AgentState) -> AgentState:
+    """Data Analysis agent — EDA with uv executor, saves figures and report."""
+    try:
+        state = await _read_dataset(state)
+        if state.get("result") is not None:
+            return state  # early exit from case_not_resolved in _read_dataset
+        state = await _plan_analysis(state)
+        state = await _execute_sections(state)
+        state = await _write_report(state)
+        cv = state["context_variables"]
+        success = sum(1 for s in cv.get("section_outputs", []) if s.get("success"))
+        total = len(cv.get("section_outputs", []))
+        return case_resolved(
+            state,
+            f"EDA complete: {success}/{total} sections analysed.",
+            ["deliverables/eda_report.md", "deliverables/stats.json"],
+        )
+    except Exception as exc:  # noqa: BLE001
+        return case_not_resolved(state, f"Data Analysis failed: {exc}")
+
+
+# Register
+from app.agents import registry  # noqa: E402
+
+registry.register("data_analysis", run)

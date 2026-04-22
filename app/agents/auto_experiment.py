@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import json
+import re
+
+from app.agents._helpers import llm_call, strip_code_fences, workspace_root
+from app.agents.base import case_not_resolved, case_partial, case_resolved
+from app.agents.prompts import format_prompt, load_prompt
+from app.agents.state import AgentState
+from app.core.config import get_settings
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _parse_steps(raw: str) -> list[dict]:
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group()).get("steps", [])
+        except json.JSONDecodeError:
+            pass
+    return [{"name": "run_experiment", "description": raw[:300], "estimated_minutes": 30}]
+
+
+def _has_error(output: str) -> bool:
+    # Use specific patterns to avoid false positives like "Standard Error:" or "No Error:"
+    return any(
+        kw in output
+        for kw in ("Traceback (most recent call last)", "\nError:", "[TIMEOUT", "SyntaxError:")
+    )
+
+
+# ---------------------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------------------
+
+
+async def _setup_env(state: AgentState) -> AgentState:
+    from app.tools.execution.router import route_executor
+    from app.tools.filesystem_tool import read_file
+
+    settings = get_settings()
+    ws_root = workspace_root(state["workspace_path"])
+    pid = state["project_uuid"]
+
+    try:
+        method = await read_file(pid, "user_data/method_design.md", ws_root)
+    except FileNotFoundError:
+        method = state["task_input"]
+
+    ssh_config = None
+    if settings.ssh_host:
+        ssh_config = {
+            "host": settings.ssh_host,
+            "user": settings.ssh_user,
+            "key_path": settings.ssh_key_path,
+            "remote_workspace": settings.ssh_remote_workspace,
+        }
+
+    executor_type = route_executor(method, [], ssh_config)
+    hw = state["hardware_info"]
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "method_content": method,
+            "executor_type": executor_type,
+            "hardware_summary": (
+                f"CPU: {hw.get('cpu')}, RAM: {hw.get('ram_gb')}GB, "
+                f"GPU: {hw.get('gpu')}, docker_available: {hw.get('docker_available')}"
+            ),
+        },
+        "current_step": "setup_env",
+    }
+
+
+async def _plan_experiment(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+
+    prompt = load_prompt("auto_experiment", "plan_experiment")
+    p = format_prompt(
+        prompt,
+        method_description=cv.get("method_content", "")[:2000],
+        dataset_name=cv.get("dataset_name", "to be determined by experiment"),
+        hardware_info=cv.get("hardware_summary", ""),
+    )
+    raw = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    steps = _parse_steps(raw)
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "experiment_steps": steps,
+        },
+        "current_step": "plan_experiment",
+    }
+
+
+async def _execute_all_steps(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    steps: list[dict] = cv.get("experiment_steps", [])
+    executor_type: str = cv.get("executor_type", "uv")
+    step_results: list[dict] = []
+
+    for step in steps:
+        step_name = step.get("name", "unnamed_step")
+        step_desc = step.get("description", "")
+        prior_outputs = "\n".join(
+            f"[{r['step']}]: {r['output'][:500]}" for r in step_results[-3:]
+        )
+
+        # ── generate code ──────────────────────────────────────────────────
+        prompt = load_prompt("auto_experiment", "generate_code")
+        p = format_prompt(
+            prompt,
+            step_name=step_name,
+            step_description=step_desc,
+            prior_outputs=prior_outputs,
+        )
+        code = strip_code_fences(
+            llm_call(settings.llm_model_heavy, p["system"], p["user"])
+        )
+
+        # ── validate → fix loop (max 3) ────────────────────────────────────
+        from app.tools.validation.code_validator import validate_code
+
+        for _attempt in range(3):
+            vr = validate_code(code)
+            if vr.valid:
+                break
+            fix_p = load_prompt("auto_experiment", "fix_code")
+            fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors))
+            code = strip_code_fences(
+                llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+            )
+        else:
+            # for-else: runs only when loop ends without break (i.e., all 3 validation attempts failed)
+            step_results.append(
+                {"step": step_name, "output": "VALIDATION_FAILED", "success": False}
+            )
+            continue
+
+        # ── execute ────────────────────────────────────────────────────────
+        output = await _run_code(code, state, executor_type, settings)
+
+        # ── auto-fix on runtime error (max 3) ──────────────────────────────
+        if _has_error(output):
+            for _fix in range(3):
+                fix_p = load_prompt("auto_experiment", "fix_code")
+                fp = format_prompt(fix_p, code=code, traceback=output[-2000:])
+                code = strip_code_fences(
+                    llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+                )
+                vr = validate_code(code)
+                if not vr.valid:
+                    continue
+                output = await _run_code(code, state, executor_type, settings)
+                if not _has_error(output):
+                    break
+
+        success = not _has_error(output)
+        step_results.append({"step": step_name, "output": output[:3000], "success": success})
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "step_results": step_results,
+        },
+        "current_step": "execute_all_steps",
+    }
+
+
+async def _run_code(code: str, state: AgentState, executor_type: str, settings) -> str:
+    """Run code in appropriate executor and collect output."""
+    output_chunks: list[str] = []
+    try:
+        if executor_type == "docker" and state["hardware_info"].get("docker_available"):
+            from app.tools.execution.docker_executor import DockerExecutor
+
+            executor = DockerExecutor(
+                image=settings.docker_image,
+                workspace_path=state["workspace_path"],
+                gpu="all" if state["hardware_info"].get("gpu") else None,
+            )
+            async for chunk in executor.run(code, timeout=settings.code_exec_timeout):
+                output_chunks.append(chunk)
+        else:
+            from app.tools.execution.uv_executor import uv_run
+
+            async for chunk in uv_run(
+                code, state["workspace_path"], timeout=settings.code_exec_timeout
+            ):
+                output_chunks.append(chunk)
+    except Exception as exc:  # noqa: BLE001
+        output_chunks.append(f"\n[EXECUTION ERROR: {exc}]\n")
+    return "".join(output_chunks)
+
+
+async def _write_results(state: AgentState) -> AgentState:
+    from app.tools.filesystem_tool import write_file
+
+    cv = state["context_variables"]
+    step_results: list[dict] = cv.get("step_results", [])
+    ws_root = workspace_root(state["workspace_path"])
+    pid = state["project_uuid"]
+
+    results = {
+        "experiment_steps": cv.get("experiment_steps", []),
+        "step_results": step_results,
+        "success_count": sum(1 for r in step_results if r.get("success")),
+        "total_steps": len(step_results),
+    }
+    await write_file(
+        pid,
+        "notebook/results.json",
+        json.dumps(results, indent=2, ensure_ascii=False),
+        ws_root,
+    )
+
+    log_lines = ["# Experiment Log\n"]
+    for r in step_results:
+        icon = "✓" if r.get("success") else "✗"
+        log_lines.append(f"## {icon} {r['step']}\n```\n{r['output'][:1000]}\n```\n")
+    await write_file(
+        pid,
+        "notebook/experiment_log.md",
+        "\n".join(log_lines),
+        ws_root,
+    )
+    return {**state, "current_step": "write_results"}
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+async def run(state: AgentState) -> AgentState:
+    """Auto Experiment agent — generates, validates, executes, and auto-fixes ML code."""
+    try:
+        state = await _setup_env(state)
+        state = await _plan_experiment(state)
+        state = await _execute_all_steps(state)
+        state = await _write_results(state)
+
+        cv = state["context_variables"]
+        step_results: list[dict] = cv.get("step_results", [])
+        success_count = sum(1 for r in step_results if r.get("success"))
+        total = len(step_results)
+        output_files = ["notebook/results.json", "notebook/experiment_log.md"]
+
+        if total == 0:
+            return case_not_resolved(state, "No experiment steps were planned or executed.")
+        if success_count == total:
+            return case_resolved(
+                state,
+                f"Experiment complete: {success_count}/{total} steps succeeded.",
+                output_files,
+            )
+        if success_count > 0:
+            return case_partial(
+                state,
+                f"Experiment partial: {success_count}/{total} steps succeeded.",
+                f"{total - success_count} steps failed after 3 retries.",
+                output_files,
+            )
+        return case_not_resolved(
+            state,
+            f"All {total} experiment steps failed after retries.",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return case_not_resolved(state, f"Auto Experiment crashed: {exc}")
+
+
+# Register
+from app.agents import registry  # noqa: E402
+
+registry.register("auto_experiment", run)

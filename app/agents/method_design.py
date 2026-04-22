@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import json
+import os
+
+from app.agents._helpers import format_refs, llm_call, workspace_root
+from app.agents.base import case_not_resolved, case_resolved
+from app.agents.prompts import format_prompt, load_prompt
+from app.agents.state import AgentState
+from app.core.config import get_settings
+
+
+# ---------------------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------------------
+
+
+async def _load_context(state: AgentState) -> AgentState:
+    from app.memory.code_memory import CodeMemory
+    from app.memory.paper_memory import PaperMemory
+    from app.tools.filesystem_tool import read_file
+
+    ws_root = workspace_root(state["workspace_path"])
+    pid = state["project_uuid"]
+
+    try:
+        idea_proposal = await read_file(pid, "user_data/idea_proposal.md", ws_root)
+    except FileNotFoundError:
+        idea_proposal = state["task_input"]
+
+    try:
+        papers_raw = await read_file(pid, "search_results/papers.json", ws_root)
+        papers: list[dict] = json.loads(papers_raw)
+    except (FileNotFoundError, json.JSONDecodeError):
+        papers = []
+
+    pm = PaperMemory(state["workspace_path"])
+    cm = CodeMemory(state["workspace_path"])
+    paper_ctx = pm.query_paper(state["project_topic"], n_results=8)
+    code_ctx = cm.query_snippet(state["project_topic"], n_results=5)
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "idea_proposal": idea_proposal,
+            "papers": papers,
+            "paper_memory_context": "\n".join(r["doc"][:400] for r in paper_ctx),
+            "code_memory_context": "\n".join(r["doc"][:300] for r in code_ctx),
+        },
+        "current_step": "load_context",
+    }
+
+
+async def _design_architecture(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    prompt = load_prompt("method_design", "design_architecture")
+    p = format_prompt(
+        prompt,
+        idea_description=cv.get("idea_proposal", "")[:2000],
+        code_memory_context=cv.get("code_memory_context", ""),
+    )
+    architecture = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "architecture": architecture,
+        },
+        "current_step": "design_architecture",
+    }
+
+
+async def _design_algorithm(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    prompt = load_prompt("method_design", "design_algorithm")
+    p = format_prompt(
+        prompt,
+        architecture=cv.get("architecture", "")[:2000],
+        paper_memory_context=cv.get("paper_memory_context", ""),
+    )
+    algorithm = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "algorithm": algorithm,
+        },
+        "current_step": "design_algorithm",
+    }
+
+
+async def _write_files(state: AgentState) -> AgentState:
+    from app.tools.filesystem_tool import write_file
+    from app.tools.latex_tool import generate_bib
+
+    cv = state["context_variables"]
+    ws_root = workspace_root(state["workspace_path"])
+    pid = state["project_uuid"]
+
+    # method_design.md
+    method_content = (
+        "# Method Design\n\n"
+        f"## Architecture\n\n{cv.get('architecture', '')}\n\n"
+        f"## Algorithm\n\n{cv.get('algorithm', '')}\n"
+    )
+    await write_file(pid, "user_data/method_design.md", method_content, ws_root)
+
+    # architecture_diagram.md — Mermaid extracted from architecture
+    await write_file(
+        pid,
+        "user_data/architecture_diagram.md",
+        f"# Architecture Diagram\n\n{cv.get('architecture', '')}",
+        ws_root,
+    )
+
+    # references.bib
+    papers: list[dict] = cv.get("papers", [])
+    if papers:
+        latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
+        os.makedirs(latex_dir, exist_ok=True)
+        generate_bib(papers, latex_dir)
+
+    return {**state, "current_step": "write_files"}
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+async def run(state: AgentState) -> AgentState:
+    """Method Design agent — designs architecture and algorithm from idea proposal."""
+    try:
+        state = await _load_context(state)
+        state = await _design_architecture(state)
+        state = await _design_algorithm(state)
+        state = await _write_files(state)
+        return case_resolved(
+            state,
+            "Method design complete: architecture, algorithm, and references generated.",
+            [
+                "user_data/method_design.md",
+                "user_data/architecture_diagram.md",
+                "writing_space/latex/references.bib",
+            ],
+        )
+    except Exception as exc:  # noqa: BLE001
+        return case_not_resolved(state, f"Method Design failed: {exc}")
+
+
+# Register
+from app.agents import registry  # noqa: E402
+
+registry.register("method_design", run)

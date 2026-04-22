@@ -1,0 +1,22 @@
+FROM python:3.11-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl git \
+    texlive-full latexmk \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir uv
+
+RUN uv pip install --system \
+    torch torchvision torchaudio \
+    numpy pandas scikit-learn matplotlib seaborn \
+    scipy statsmodels xgboost lightgbm \
+    transformers datasets accelerate peft \
+    jupyter nbconvert \
+    litellm
+
+WORKDIR /workspace
+
+ENTRYPOINT ["python"]
