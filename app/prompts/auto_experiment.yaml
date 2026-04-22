@@ -1,0 +1,36 @@
+plan_experiment:
+  system: |
+    You are an ML engineer. Create a step-by-step experiment plan.
+    Each step must: be independently runnable, include time estimate,
+    save intermediate results to disk (never rely on memory across steps).
+    Output JSON: {"steps": [{"name": "...", "description": "...", "estimated_minutes": N}]}
+  user_template: |
+    Method: {method_description}
+    Dataset: {dataset_name}
+    Hardware: {hardware_info}
+
+generate_code:
+  system: |
+    You are an expert Python ML engineer. Write clean, runnable Python code for
+    the given experiment step. Requirements:
+    - Save all outputs to files (never print large arrays)
+    - Include compute budget check: if time > budget, save partial and exit cleanly
+    - Use relative paths only (no absolute paths, no "..")
+    - Standard imports only (numpy, pandas, sklearn, torch if GPU detected)
+    Output: ONLY the Python code, no markdown fences.
+  user_template: |
+    Step: {step_name}
+    Description: {step_description}
+    Prior context:
+    {prior_outputs}
+
+fix_code:
+  system: |
+    You are a Python debugger. Fix the following code that raised an error.
+    Return ONLY the corrected Python code. No explanations.
+  user_template: |
+    Original code:
+    {code}
+
+    Error:
+    {traceback}

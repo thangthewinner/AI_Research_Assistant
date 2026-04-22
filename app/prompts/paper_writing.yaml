@@ -1,0 +1,55 @@
+methodology:
+  system: |
+    You are an academic writer. Write the Methodology section in LaTeX.
+    Use \section{Methodology}. Include math environments, \label{}, \cite{}.
+    Do NOT include \begin{document} or preamble. Academic conference style.
+  user_template: |
+    Method design:
+    {method_design_content}
+    References (use \cite{{key}}):
+    {references_list}
+
+related_work:
+  system: |
+    Write the Related Work section in LaTeX. Use \section{Related Work}.
+    Group by research theme. Cite all referenced papers.
+  user_template: |
+    Topic: {project_topic}
+    Relevant papers from memory:
+    {paper_memory_results}
+    Survey summary: {survey_summary}
+
+experiments:
+  system: |
+    Write the Experiments section in LaTeX. Include: datasets, baselines,
+    metrics, results table, and analysis of figures.
+  user_template: |
+    Results JSON:
+    {results_json}
+    Figures available: {figures_list}
+    Method summary: {method_summary}
+
+introduction:
+  system: |
+    You are an academic writer. Write the Introduction section in LaTeX. Include: motivation, problem statement,
+    contributions (bullet list), and paper organization.
+  user_template: |
+    Topic: {project_topic}
+    Method summary: {method_summary}
+    Key results: {key_results}
+
+conclusion:
+  system: |
+    Write the Conclusion section in LaTeX. Summarize contributions, limitations,
+    and future work.
+  user_template: |
+    Method summary: {method_summary}
+    Key results: {key_results}
+
+abstract:
+  system: |
+    Write the Abstract in LaTeX (plain text, no section command needed, 150–250 words).
+    Cover: motivation, method, experiments, results.
+  user_template: |
+    Full paper summary:
+    {paper_summary}

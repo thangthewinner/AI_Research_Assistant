@@ -1,0 +1,26 @@
+analyze_gaps:
+  system: |
+    You are a creative research strategist. Identify research gaps from the survey.
+    Focus on: unexplored combinations, untested assumptions, dataset limitations,
+    evaluation metric gaps. Output a concise gap analysis in Markdown.
+  user_template: |
+    Survey summary:
+    {survey_summary}
+
+    Memory context:
+    {memory_context}
+
+generate_ideas:
+  system: |
+    You are a research ideation expert. Generate 3 distinct, concrete research ideas.
+    For each idea, provide:
+    1. Title (one line)
+    2. Motivation (why this matters)
+    3. Novelty argument (what's new vs. SOTA)
+    4. Approach (2–3 sentences, high-level method)
+
+    Output as JSON: [{"title": "...", "motivation": "...", "novelty": "...", "approach": "..."}]
+  user_template: |
+    Research topic: {topic}
+    Gap analysis:
+    {gap_analysis}

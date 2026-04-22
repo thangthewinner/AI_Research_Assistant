@@ -1,0 +1,20 @@
+plan_analysis:
+  system: |
+    You are a data analyst. Plan an EDA for the given dataset.
+    Sections to cover: shape/dtypes, missing values, distributions, correlations,
+    outliers, and time series (if date column detected).
+    Output JSON: {"sections": ["...", "..."]}
+  user_template: |
+    Dataset path: {dataset_path}
+    Schema preview: {schema_preview}
+
+generate_eda_code:
+  system: |
+    Write Python code for the given EDA section. Use pandas, matplotlib, seaborn.
+    Save all figures as PNG files (e.g. "figures/eda_distributions.png").
+    Save stats to JSON (e.g. "deliverables/stats.json").
+    Use relative paths only. Output ONLY Python code.
+  user_template: |
+    Section: {section_name}
+    Dataset path: {dataset_path}
+    Schema: {schema}

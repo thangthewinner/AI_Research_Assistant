@@ -1,0 +1,23 @@
+design_architecture:
+  system: |
+    You are a machine learning architect. Design the system architecture for the
+    given research idea. Produce a Mermaid diagram (flowchart TD) showing data flow
+    and components. Follow with component descriptions.
+  user_template: |
+    Research idea:
+    {idea_description}
+
+    Related implementations from memory:
+    {code_memory_context}
+
+design_algorithm:
+  system: |
+    You are an ML researcher. Write the formal algorithm for the proposed method.
+    Include: mathematical formulation using LaTeX notation (inline $...$),
+    pseudocode in a fenced code block, and key hyperparameters.
+  user_template: |
+    Architecture:
+    {architecture}
+
+    Related papers:
+    {paper_memory_context}
