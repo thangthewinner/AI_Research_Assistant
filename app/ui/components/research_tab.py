@@ -3,36 +3,57 @@ from __future__ import annotations
 import gradio as gr
 
 AGENT_CHOICES = [
-    ("🔍 Deep Survey",     "@deep-survey"),
-    ("💡 Idea Spark",      "@idea-spark"),
-    ("📐 Method Design",   "@method-design"),
+    ("🔍 Deep Survey", "@deep-survey"),
+    ("💡 Idea Spark", "@idea-spark"),
+    ("📐 Method Design", "@method-design"),
     ("🧪 Auto Experiment", "@auto-experiment"),
-    ("📊 Data Analysis",   "@data-analysis"),
+    ("📊 Data Analysis", "@data-analysis"),
     ("📄 Reproduce Paper", "@reproduce-paper"),
-    ("✍  Paper Writing",  "@paper-writing"),
+    ("✍  Paper Writing", "@paper-writing"),
 ]
 
 
 def build_research_tab(session: gr.State) -> dict:  # noqa: ARG001
-    """Build Tab 2 — Chat (left) + Workspace file viewer (right)."""
+    """Build Tab 2 — Workspace layout: Left (context) + Center (chat) + Right (files)."""
     with gr.Tab("🔬 Research"):
         with gr.Row():
-            # ── Left: Chat ──────────────────────────────────────────
-            with gr.Column(scale=2):
+            # ── LEFT: Project context + controls ───────────────────
+            with gr.Column(scale=1):
+                gr.Markdown("### 📁 Project")
+
+                # Project context display (read from session)
+                project_name_disp = gr.Markdown(
+                    "**No project selected**\n\n*Create or open one in Projects tab*",
+                    label="Current Project",
+                )
+                project_topic_disp = gr.Markdown("*No topic*")
+
+                with gr.Row():
+                    new_proj_btn = gr.Button("✚ New", size="sm", variant="secondary")
+                    open_proj_btn = gr.Button("📂 Open", size="sm", variant="secondary")
+
+                gr.Markdown("---")
+                gr.Markdown("**🤖 Agent**")
+                agent_sel = gr.Dropdown(
+                    choices=AGENT_CHOICES,
+                    value="@deep-survey",
+                    label="Agent",
+                    filterable=False,
+                )
+
+                gr.Markdown("---")
+                gr.Markdown("**🧹 Session**")
+                clear_btn = gr.Button("🗑 Clear Chat", variant="secondary", size="sm")
+
+            # ── CENTER: Chat + Composer ────────────────────────────────
+            with gr.Column(scale=3):
                 chatbot = gr.Chatbot(
                     label="Research Chat",
-                    height=500,
-                    placeholder="Select a project and an agent, then type a task description.",
+                    height=550,
+                    placeholder="Select a project and an agent, then describe your task.",
                 )
 
                 with gr.Row():
-                    agent_sel = gr.Dropdown(
-                        choices=AGENT_CHOICES,
-                        value="@deep-survey",
-                        label="Agent",
-                        scale=1,
-                        filterable=False,
-                    )
                     msg_input = gr.Textbox(
                         placeholder="Describe your task…",
                         label="Message",
@@ -40,11 +61,12 @@ def build_research_tab(session: gr.State) -> dict:  # noqa: ARG001
                         lines=1,
                         max_lines=3,
                     )
+                    send_btn = gr.Button("Send ▶", variant="primary", scale=1)
 
                 with gr.Row():
-                    send_btn  = gr.Button("Send ▶",   variant="primary",   scale=3)
-                    stop_btn  = gr.Button("⏹ Stop",   variant="stop",      scale=1, visible=False)
-                    clear_btn = gr.Button("🗑 Clear",  variant="secondary", scale=1)
+                    stop_btn = gr.Button(
+                        "⏹ Stop", variant="stop", scale=1, visible=False
+                    )
 
                 run_status = gr.Textbox(
                     label="Agent Status",
@@ -56,15 +78,21 @@ def build_research_tab(session: gr.State) -> dict:  # noqa: ARG001
                 # HITL gate panel — hidden until a gate fires
                 with gr.Group(visible=False) as hitl_row:
                     gr.Markdown("---")
-                    hitl_msg    = gr.Markdown("**⚡ Agent paused — human review required**")
+                    hitl_msg = gr.Markdown(
+                        "**⚡ Agent paused — human review required**"
+                    )
                     with gr.Row():
-                        approve_btn = gr.Button("✓ Approve & Continue", variant="primary")
-                        reject_btn  = gr.Button("✗ Reject & Stop",      variant="stop")
+                        approve_btn = gr.Button(
+                            "✓ Approve & Continue", variant="primary"
+                        )
+                        reject_btn = gr.Button("✗ Reject & Stop", variant="stop")
 
-            # ── Right: Workspace file browser ───────────────────────
-            with gr.Column(scale=1):
-                gr.Markdown("### 📂 Workspace Files")
-                refresh_files_btn = gr.Button("⟳ Refresh Files", size="sm")
+            # ── RIGHT: Workspace file browser (collapsible) ───────────────────
+            with gr.Column(scale=1) as right_panel:
+                with gr.Row():
+                    gr.Markdown("### 📂 Files")
+                    toggle_files_btn = gr.Button("◀", size="sm", variant="secondary")
+                refresh_files_btn = gr.Button("⟳ Refresh", size="sm")
 
                 file_list = gr.Dropdown(
                     choices=[],
@@ -78,15 +106,27 @@ def build_research_tab(session: gr.State) -> dict:  # noqa: ARG001
                     label="File Content",
                     language="markdown",
                     interactive=False,
-                    lines=28,
+                    lines=20,
                     wrap_lines=True,
                 )
 
-                # Download button — visible only after a file is selected
                 with gr.Row(visible=False) as download_row:
-                    download_btn = gr.DownloadButton(label="⬇ Download", variant="secondary")
+                    download_btn = gr.DownloadButton(
+                        label="⬇ Download", variant="secondary"
+                    )
+
+    # Quick-start prompts row
+    with gr.Row():
+        gr.Markdown("**Quick:**")
+        quick_survey_btn = gr.Button("🔍 Survey", variant="secondary", size="sm")
+        quick_ideas_btn = gr.Button("💡 Ideas", variant="secondary", size="sm")
+        quick_method_btn = gr.Button("📐 Method", variant="secondary", size="sm")
 
     return dict(
+        project_name_disp=project_name_disp,
+        project_topic_disp=project_topic_disp,
+        new_proj_btn=new_proj_btn,
+        open_proj_btn=open_proj_btn,
         chatbot=chatbot,
         agent_sel=agent_sel,
         msg_input=msg_input,
@@ -103,4 +143,9 @@ def build_research_tab(session: gr.State) -> dict:  # noqa: ARG001
         file_viewer=file_viewer,
         download_row=download_row,
         download_btn=download_btn,
+        right_panel=right_panel,
+        toggle_files_btn=toggle_files_btn,
+        quick_survey_btn=quick_survey_btn,
+        quick_ideas_btn=quick_ideas_btn,
+        quick_method_btn=quick_method_btn,
     )

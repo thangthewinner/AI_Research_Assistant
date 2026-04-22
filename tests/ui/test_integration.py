@@ -102,17 +102,17 @@ class TestLoadMessageHistory:
         import pandas as pd
 
         table_data = pd.DataFrame(
-            [["MyProject", "ML topic", "idle", "2024-01-01"]],
-            columns=["Name", "Topic", "Status", "Created At"],
+            [["proj-uuid", "MyProject", "ML topic", "idle", "2024-01-01"]],
+            columns=["uuid", "Name", "Topic", "Status", "Created At"],
         )
         evt = MagicMock()
         evt.index = [0]
 
         with (
-            patch("app.ui.event_handlers.get_project_by_name") as mock_gpn,
+            patch("app.ui.event_handlers.get_project_by_uuid") as mock_gpu,
             patch("app.ui.event_handlers.load_message_history") as mock_lmh,
         ):
-            mock_gpn.return_value = {
+            mock_gpu.return_value = {
                 "uuid": "proj-uuid",
                 "name": "MyProject",
                 "topic": "ML topic",
@@ -131,15 +131,15 @@ class TestLoadMessageHistory:
         import pandas as pd
 
         table_data = pd.DataFrame(
-            [["MyProject", "ML topic", "idle", "2024-01-01"]],
-            columns=["Name", "Topic", "Status", "Created At"],
+            [["proj-uuid", "MyProject", "ML topic", "idle", "2024-01-01"]],
+            columns=["uuid", "Name", "Topic", "Status", "Created At"],
         )
 
         with (
-            patch("app.ui.event_handlers.get_project_by_name") as mock_gpn,
+            patch("app.ui.event_handlers.get_project_by_uuid") as mock_gpu,
             patch("app.ui.event_handlers.load_message_history") as mock_lmh,
         ):
-            mock_gpn.return_value = {
+            mock_gpu.return_value = {
                 "uuid": "proj-uuid",
                 "name": "MyProject",
                 "topic": "ML topic",

@@ -11,11 +11,13 @@ from app.tools.filesystem_tool import list_workspace_files
 from app.ui.state_helpers import (
     DEFAULT_SESSION,
     create_project,
-    delete_project,
+    delete_project_by_uuid,
     get_file_content,
     get_project_by_name,
+    get_project_by_uuid,
     is_image_file,
     load_message_history,
+    load_projects,
     persist_message,
     save_settings_to_db,
 )
@@ -26,50 +28,92 @@ from app.ui.state_helpers import (
 # ---------------------------------------------------------------------------
 
 
-def handle_create_project(name: str, topic: str, session: dict):
+def _update_project_display(session: dict):
+    """Update project context display in markdown format."""
+    pid = session.get("project_uuid")
+    if not pid:
+        return (
+            "**No project selected**\n\n*Create or open one in Projects tab*",
+            "*No topic*",
+        )
+    proj = get_project_by_uuid(pid)
+    if not proj:
+        return "**Project not found**", "*Unknown*"
+    return f"**{proj['name']}**", f"*{proj['topic']}*"
     if not name.strip() or not topic.strip():
         return session, gr.update(), "⚠ Both **Name** and **Topic** are required."
     pid, rows = create_project(name, topic)
-    session = {**session, "project_uuid": pid, "project_name": name.strip(), "project_topic": topic.strip()}
+    session = {
+        **session,
+        "project_uuid": pid,
+        "project_name": name.strip(),
+        "project_topic": topic.strip(),
+    }
     return session, rows, f"✓ Created project: **{name.strip()}**"
 
 
 def handle_open_project(table_data, session: dict):
-    """Called by Open Selected button — reads first row as fallback."""
+    """Called by Open Selected button — requires explicit row selection."""
     if table_data is None or len(table_data) == 0:
-        return session, "⚠ No projects available.", []
-    name = table_data.iloc[0]["Name"] if hasattr(table_data, "iloc") else table_data[0][0]
-    proj = get_project_by_name(name)
+        return session, "⚠ No projects available. Create or select one first.", []
+    try:
+        # UUID is now column 0 in the dataframe
+        project_uuid = (
+            table_data.iloc[0]["uuid"]
+            if hasattr(table_data, "iloc")
+            else table_data[0][0]
+        )
+        proj = get_project_by_uuid(project_uuid)
+    except (IndexError, KeyError, TypeError, AttributeError):
+        return session, "⚠ No project selected. Click a row to select it first.", []
     if not proj:
-        return session, f"⚠ Project '{name}' not found in database.", []
-    session = {**session, "project_uuid": proj["uuid"], "project_name": proj["name"], "project_topic": proj["topic"]}
+        return session, "⚠ Selected project not found in database.", []
+    session = {
+        **session,
+        "project_uuid": proj["uuid"],
+        "project_name": proj["name"],
+        "project_topic": proj["topic"],
+    }
     history = load_message_history(proj["uuid"])
     return session, f"✓ Opened: **{proj['name']}** — {proj['topic']}", history
 
 
 def handle_row_select(evt: gr.SelectData, table_data, session: dict):
-    """Primary open path — triggered by clicking a table row."""
+    """Primary open path — triggered by clicking a table row. Uses UUID as selection key."""
     try:
         row_idx = evt.index[0]
-        name = table_data.iloc[row_idx]["Name"]
+        project_uuid = table_data.iloc[row_idx]["uuid"]
     except (IndexError, KeyError, TypeError, AttributeError):
-        return session, "⚠ Could not read row — try clicking again.", []
-    proj = get_project_by_name(name)
+        return session, "⚠ Could not read selected row — try clicking again.", []
+    proj = get_project_by_uuid(project_uuid)
     if not proj:
-        return session, f"⚠ Project '{name}' not found.", []
-    session = {**session, "project_uuid": proj["uuid"], "project_name": proj["name"], "project_topic": proj["topic"]}
+        return session, "⚠ Selected project not found.", []
+    session = {
+        **session,
+        "project_uuid": proj["uuid"],
+        "project_name": proj["name"],
+        "project_topic": proj["topic"],
+    }
     history = load_message_history(proj["uuid"])
     return session, f"✓ Opened: **{proj['name']}**", history
 
 
 def handle_delete_project(table_data, session: dict):
+    """Delete selected project by UUID. Requires explicit row selection."""
     if table_data is None or len(table_data) == 0:
-        return session, gr.update(), "⚠ No project selected."
-    name = table_data.iloc[0]["Name"] if hasattr(table_data, "iloc") else table_data[0][0]
-    rows = delete_project(name)
-    if session.get("project_name") == name:
+        return session, gr.update(), "⚠ No project selected. Select a project first."
+    try:
+        project_uuid = table_data.iloc[0]["uuid"]
+    except (IndexError, KeyError, TypeError, AttributeError):
+        return session, gr.update(), "⚠ Could not read selected row."
+    proj = get_project_by_uuid(project_uuid)
+    if not proj:
+        return session, gr.update(), "⚠ Selected project not found."
+    project_name = proj["name"]
+    rows = delete_project_by_uuid(project_uuid)
+    if session.get("project_uuid") == project_uuid:
         session = DEFAULT_SESSION.copy()
-    return session, rows, f"✓ Deleted: **{name}**"
+    return session, rows, f"✓ Deleted: **{project_name}**"
 
 
 # ---------------------------------------------------------------------------
@@ -82,12 +126,27 @@ async def handle_send(message: str, agent: str, history: list, session: dict):
     pid = session.get("project_uuid")
     if not pid:
         history = list(history)
-        history.append({"role": "assistant", "content": "⚠ Open a project first (📁 Projects tab)."})
-        yield history, "No project open", gr.update(visible=True), gr.update(visible=False)
+        history.append(
+            {
+                "role": "assistant",
+                "content": "⚠ Open a project first (📁 Projects tab).",
+            }
+        )
+        yield (
+            history,
+            "No project open",
+            gr.update(visible=True),
+            gr.update(visible=False),
+        )
         return
 
     if not message.strip():
-        yield history, "Empty message", gr.update(visible=True), gr.update(visible=False)
+        yield (
+            history,
+            "Empty message",
+            gr.update(visible=True),
+            gr.update(visible=False),
+        )
         return
 
     # Persist user message
@@ -96,19 +155,34 @@ async def handle_send(message: str, agent: str, history: list, session: dict):
     history = list(history)
     history.append({"role": "user", "content": f"`[{agent}]` {message}"})
     history.append({"role": "assistant", "content": "⏳ Starting…"})
-    yield history, f"Starting {agent}…", gr.update(visible=False), gr.update(visible=True)
+    yield (
+        history,
+        f"Starting {agent}…",
+        gr.update(visible=False),
+        gr.update(visible=True),
+    )
 
     full_output = ""
     settings = get_settings()
     try:
         agent_key = agent.lstrip("@").replace("-", "_")
-        async for chunk in run_agent(agent_key, message, pid, workspace_root=settings.workspace_root):
+        async for chunk in run_agent(
+            agent_key, message, pid, workspace_root=settings.workspace_root
+        ):
             full_output += chunk
             history[-1]["content"] = full_output
-            yield history, f"Running {agent}…", gr.update(visible=False), gr.update(visible=True)
+            yield (
+                history,
+                f"Running {agent}…",
+                gr.update(visible=False),
+                gr.update(visible=True),
+            )
     except Exception as exc:  # noqa: BLE001
-        full_output += f"\n\n❌ Error: {exc}"
+        full_output += f"\n\n❌ Agent Error: {exc}"
         history[-1]["content"] = full_output
+        persist_message(pid, agent, full_output)
+        yield history, "✗ Error", gr.update(visible=True), gr.update(visible=False)
+        return
 
     persist_message(pid, agent, full_output)
     yield history, "✓ Done", gr.update(visible=True), gr.update(visible=False)
@@ -116,6 +190,23 @@ async def handle_send(message: str, agent: str, history: list, session: dict):
 
 def handle_clear_chat(_session: dict):
     return [], "Cleared"
+
+
+QUICK_PROMPTS = {
+    "@deep-survey": "Find and analyze recent papers on [YOUR TOPIC]. Provide a summary of key findings.",
+    "@idea-spark": "Generate novel research ideas based on the current survey. Score each for novelty.",
+    "@method-design": "Design a method architecture for [YOUR IDEA]. Include algorithm and diagram.",
+    "@auto-experiment": "Run experiments on [YOUR DATASET] with [APPROACH]. Report results.",
+}
+
+
+def handle_quick_start(agent: str, session: dict):
+    """Quick-start: return suggested prompt for selected agent."""
+    pid = session.get("project_uuid")
+    if not pid:
+        return "⚠ Open a project first", "⚠ No project selected"
+    default_prompt = QUICK_PROMPTS.get(agent, "Describe your task...")
+    return default_prompt, f"Using {agent}"
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +237,12 @@ def handle_approve(session: dict, history: list):
     if gate_uuid:
         HITLGateManager().approve(gate_uuid)
         history = list(history)
-        history.append({"role": "assistant", "content": "✅ Gate **approved** — you may run the next agent."})
+        history.append(
+            {
+                "role": "assistant",
+                "content": "✅ Gate **approved** — you may run the next agent.",
+            }
+        )
     return session, history, gr.update(visible=False)
 
 
@@ -155,7 +251,12 @@ def handle_reject(session: dict, history: list):
     if gate_uuid:
         HITLGateManager().reject(gate_uuid, feedback="Rejected via UI")
         history = list(history)
-        history.append({"role": "assistant", "content": "🛑 Gate **rejected** — workflow stopped at this checkpoint."})
+        history.append(
+            {
+                "role": "assistant",
+                "content": "🛑 Gate **rejected** — workflow stopped at this checkpoint.",
+            }
+        )
     return session, history, gr.update(visible=False)
 
 
@@ -182,7 +283,9 @@ def handle_view_file(file_path: str, session: dict):
     if is_image_file(file_path):
         # For images, return a note (separate image preview is post-MVP)
         return (
-            gr.update(value=f"Image file: `{file_path}` — use download button to view."),
+            gr.update(
+                value=f"Image file: `{file_path}` — use download button to view."
+            ),
             gr.update(language="markdown"),
             gr.update(visible=True),
         )
@@ -191,13 +294,22 @@ def handle_view_file(file_path: str, session: dict):
     # Also prepare the download path
     settings = get_settings()
     from app.core.workspace import resolve_safe_path
+
     try:
         abs_path = resolve_safe_path(pid, file_path, settings.workspace_root)
-        download_update = gr.update(visible=True, value=abs_path) if os.path.exists(abs_path) else gr.update(visible=False)
+        download_update = (
+            gr.update(visible=True, value=abs_path)
+            if os.path.exists(abs_path)
+            else gr.update(visible=False)
+        )
     except ValueError:
         download_update = gr.update(visible=False)
 
-    return gr.update(value=content, language=lang), download_update, gr.update(visible=True)
+    return (
+        gr.update(value=content, language=lang),
+        download_update,
+        gr.update(visible=True),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +328,12 @@ def handle_save_settings(
     latex_compiler: str,
 ) -> str:
     return save_settings_to_db(
-        heavy, fast, openai_key, anthropic_key, api_base,
-        int(exec_timeout), docker_image, latex_compiler,
+        heavy,
+        fast,
+        openai_key,
+        anthropic_key,
+        api_base,
+        int(exec_timeout),
+        docker_image,
+        latex_compiler,
     )

@@ -11,7 +11,7 @@ from app.core.workspace import create_workspace
 # ---------------------------------------------------------------------------
 
 DEFAULT_SESSION: dict = {
-    "project_uuid": None,       # str | None — currently open project
+    "project_uuid": None,  # str | None — currently open project
     "project_name": "",
     "project_topic": "",
     "pending_gate_uuid": None,  # str | None — HITL gate waiting for decision
@@ -24,13 +24,15 @@ DEFAULT_SESSION: dict = {
 
 
 def load_projects() -> list[list]:
-    """Return rows for gr.Dataframe: [[name, topic, status, created_at]]."""
+    """Return rows for gr.Dataframe: [[uuid, name, topic, status, created_at]]."""
     db = get_db()
     rows = db.execute(
-        "SELECT name, topic, status, created_at FROM projects ORDER BY created_at DESC"
+        "SELECT uuid, name, topic, status, created_at FROM projects ORDER BY created_at DESC"
     ).fetchall()
     db.close()
-    return [[r["name"], r["topic"], r["status"], r["created_at"]] for r in rows]
+    return [
+        [r["uuid"], r["name"], r["topic"], r["status"], r["created_at"]] for r in rows
+    ]
 
 
 def create_project(name: str, topic: str) -> tuple[str, list[list]]:
@@ -48,10 +50,10 @@ def create_project(name: str, topic: str) -> tuple[str, list[list]]:
     return pid, load_projects()
 
 
-def delete_project(name: str) -> list[list]:
-    """Remove project row by name. Returns updated rows."""
+def delete_project_by_uuid(project_uuid: str) -> list[list]:
+    """Remove project row by UUID. Returns updated rows."""
     db = get_db()
-    db.execute("DELETE FROM projects WHERE name=?", (name,))
+    db.execute("DELETE FROM projects WHERE uuid=?", (project_uuid,))
     db.commit()
     db.close()
     return load_projects()
@@ -63,6 +65,14 @@ def get_project_by_name(name: str) -> dict | None:
     row = db.execute("SELECT * FROM projects WHERE name=?", (name,)).fetchone()
     db.close()
     return row  # already a dict via _dict_factory
+
+
+def get_project_by_uuid(project_uuid: str) -> dict | None:
+    """Fetch a single project dict by UUID."""
+    db = get_db()
+    row = db.execute("SELECT * FROM projects WHERE uuid=?", (project_uuid,)).fetchone()
+    db.close()
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +123,10 @@ def save_settings_to_db(
 def load_db_settings() -> dict:
     """Load all settings rows into a plain dict."""
     db = get_db()
-    rows = {r["key"]: r["value"] for r in db.execute("SELECT key,value FROM settings").fetchall()}
+    rows = {
+        r["key"]: r["value"]
+        for r in db.execute("SELECT key,value FROM settings").fetchall()
+    }
     db.close()
     return rows
 
@@ -144,7 +157,9 @@ def get_file_content(file_path: str, project_uuid: str) -> tuple[str, str]:
 
     settings = get_settings()
     try:
-        content = asyncio.run(read_file(project_uuid, file_path, settings.workspace_root))
+        content = asyncio.run(
+            read_file(project_uuid, file_path, settings.workspace_root)
+        )
     except FileNotFoundError:
         return "File not found.", "markdown"
     except ValueError:
@@ -157,7 +172,14 @@ def get_file_content(file_path: str, project_uuid: str) -> tuple[str, str]:
 
 
 def is_image_file(file_path: str) -> bool:
-    return file_path.lower().rsplit(".", 1)[-1] in {"png", "jpg", "jpeg", "gif", "svg", "webp"}
+    return file_path.lower().rsplit(".", 1)[-1] in {
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "svg",
+        "webp",
+    }
 
 
 # ---------------------------------------------------------------------------
