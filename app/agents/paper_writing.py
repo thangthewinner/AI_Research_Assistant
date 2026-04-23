@@ -8,6 +8,7 @@ from app.agents._helpers import (
     extract_key_results,
     format_refs,
     llm_call,
+    prune_context,
     query_paper_memory,
     workspace_root,
 )
@@ -101,16 +102,18 @@ async def _load_inputs(state: AgentState) -> AgentState:
     figures_dir = os.path.join(state["workspace_path"], "figures")
     figures = os.listdir(figures_dir) if os.path.isdir(figures_dir) else []
 
+    cv = prune_context({
+        **state["context_variables"],
+        "method_design": method_design,
+        "survey_summary": survey_summary,
+        "results": results,
+        "papers": papers,
+        "figures_list": figures,
+    })
+
     return {
         **state,
-        "context_variables": {
-            **state["context_variables"],
-            "method_design": method_design,
-            "survey_summary": survey_summary,
-            "results": results,
-            "papers": papers,
-            "figures_list": figures,
-        },
+        "context_variables": cv,
         "current_step": "load_inputs",
     }
 

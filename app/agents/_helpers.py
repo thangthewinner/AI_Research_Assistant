@@ -86,3 +86,65 @@ def query_paper_memory(state: AgentState, query: str, n: int = 8) -> str:
     pm = get_paper_memory(state["workspace_path"])
     results = pm.query_paper(query, n_results=n)
     return "\n".join(r["doc"][:400] for r in results)
+
+
+CONTEXT_TRUNCATION_LIMITS: dict[str, int] = {
+    "raw_papers": 5,
+    "survey_summary": 4000,
+    "method_content": 3000,
+    "hardware_summary": 500,
+    "architecture": 3000,
+    "algorithm": 3000,
+    "gap_analysis": 3000,
+    "experiment_steps": 20,
+    "step_results": 5,
+    "paper_text": 5000,
+}
+
+ESSENTIAL_KEYS = frozenset({
+    "agent_run_uuid", "workspace_root", "queries", "executor_type",
+    "dataset_path", "dataset_rel", "schema", "deduped_papers",
+    "scored_ideas", "ideas", "figures_list", "impl_code", "impl_output",
+    "impl_success", "pdf_success", "compile_log", "gate_uuid", "gate_pending",
+})
+
+
+def prune_context(cv: dict, max_chars: int = 8000) -> dict:
+    """Trim context_variables to stay within approximate token budget.
+
+    Keeps essential keys intact, truncates large text/blob fields to
+    their configured limits, and slices list fields to keep only recent items.
+    """
+    pruned: dict = {}
+    running_chars = 0
+
+    for key, value in cv.items():
+        if key in ESSENTIAL_KEYS or key == "fix_history":
+            pruned[key] = value
+            continue
+
+        limit = CONTEXT_TRUNCATION_LIMITS.get(key)
+
+        if isinstance(value, str):
+            if limit is not None and running_chars + limit > max_chars:
+                pruned[key] = value[:limit]
+                running_chars += limit
+            elif running_chars + len(value) > max_chars:
+                pruned[key] = value[:max(max_chars - running_chars, 200)]
+                running_chars += len(pruned[key])
+            else:
+                pruned[key] = value
+                running_chars += len(value)
+        elif isinstance(value, list):
+            if limit is not None:
+                pruned[key] = value[-limit:]
+            else:
+                pruned[key] = value[-5:]
+            running_chars += sum(len(str(v)) for v in pruned[key][:3])
+        elif isinstance(value, dict):
+            pruned[key] = value
+            running_chars += 200
+        else:
+            pruned[key] = value
+
+    return pruned

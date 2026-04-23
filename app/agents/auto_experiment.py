@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 
-from app.agents._helpers import llm_call, strip_code_fences, workspace_root
+from app.agents._helpers import llm_call, prune_context, strip_code_fences, workspace_root
 from app.agents.base import case_not_resolved, case_partial, case_resolved
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
@@ -92,7 +92,7 @@ async def _setup_env(state: AgentState) -> AgentState:
 
     return {
         **state,
-        "context_variables": {
+        "context_variables": prune_context({
             **state["context_variables"],
             "method_content": method,
             "executor_type": executor_type,
@@ -100,7 +100,7 @@ async def _setup_env(state: AgentState) -> AgentState:
                 f"CPU: {hw.get('cpu')}, RAM: {hw.get('ram_gb')}GB, "
                 f"GPU: {hw.get('gpu')}, docker_available: {hw.get('docker_available')}"
             ),
-        },
+        }),
         "current_step": "setup_env",
     }
 
