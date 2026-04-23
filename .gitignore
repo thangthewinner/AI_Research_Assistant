@@ -37,6 +37,7 @@ docs/
 
 # Plans
 plans/
+.planning/
 
 # README
 README.md
@@ -55,3 +56,6 @@ AGENTS.md
 
 # Mypy
 .mypy_cache/
+
+# Archive
+archive/

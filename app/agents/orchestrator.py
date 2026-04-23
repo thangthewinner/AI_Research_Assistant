@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import uuid as uuid_lib
 from collections.abc import AsyncGenerator
 
@@ -10,7 +11,7 @@ from app.core.hardware import get_hardware_info
 from app.core.config import get_settings
 from app.core.database import get_db
 
-AGENT_NAMES = {
+RESEARCH_AGENT_NAMES = {
     "deep_survey",
     "idea_spark",
     "method_design",
@@ -19,6 +20,10 @@ AGENT_NAMES = {
     "reproduce_paper",
     "paper_writing",
 }
+
+MODE_HANDLER_NAMES = {"ask", "plan"}
+
+AGENT_NAMES = RESEARCH_AGENT_NAMES | MODE_HANDLER_NAMES
 
 
 def _row_value(row, key: str, default=None):
@@ -150,13 +155,21 @@ def check_hitl_gate(state: AgentState) -> AgentState:
     return {**state, "current_step": "check_hitl_gate"}
 
 
+VALID_MODES = {"ask", "plan", "execute"}
+
+
 async def run_agent(
     agent_name: str,
     task_input: str,
     project_uuid: str,
     workspace_root: str = "./workspaces",
+    mode: str = "execute",
 ) -> AsyncGenerator[str, None]:
-    """Main entry point called by Gradio UI."""
+    """Main entry point called by the UI."""
+    if mode not in VALID_MODES:
+        yield json.dumps({"type": "result", "text": f"✗ Invalid mode '{mode}'. Must be one of: {', '.join(sorted(VALID_MODES))}"})
+        return
+
     run_uuid = str(uuid_lib.uuid4())
 
     db = get_db()
@@ -184,23 +197,36 @@ async def run_agent(
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
+        "mode": mode,  # type: ignore[typeddict-item]
     }
 
-    yield f"⟳ Starting @{agent_name}...\n"
+    yield json.dumps({"type": "log", "text": f"⟳ Starting @{agent_name} (mode: {mode})..."})
 
-    state = parse_intent(state)
-    yield "⟳ Step: parse_intent\n"
+    try:
+        state = parse_intent(state)
+        yield json.dumps({"type": "log", "text": "⟳ Step: parse_intent"})
 
-    state = load_context(state)
-    yield "⟳ Step: load_context\n"
+        state = load_context(state)
+        yield json.dumps({"type": "log", "text": "⟳ Step: load_context"})
+    except Exception as exc:
+        yield json.dumps({"type": "log", "text": f"✗ Setup failed: {exc}"})
+        db.execute(
+            "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
+            (str(exc), run_uuid),
+        )
+        db.commit()
+        return
 
     while True:
         try:
-            state = await dispatch_agent(state)
+            if state["mode"] == "ask":
+                state = await get_agent("ask")(state)
+            elif state["mode"] == "plan":
+                state = await get_agent("plan")(state)
+            else:
+                state = await dispatch_agent(state)
         except KeyError:
-            yield (
-                f"⚠ Agent '{state['agent_name']}' not yet implemented. Using stub.\n"
-            )
+            yield json.dumps({"type": "log", "text": f"⚠ Agent '{state['agent_name']}' not yet implemented. Using stub."})
             state = {
                 **state,
                 "result": {
@@ -208,6 +234,17 @@ async def run_agent(
                     "summary": "stub",
                     "output_files": [],
                     "failure_reason": "Agent not implemented",
+                },
+            }
+        except Exception as exc:
+            yield json.dumps({"type": "log", "text": f"✗ Agent execution failed: {exc}"})
+            state = {
+                **state,
+                "result": {
+                    "type": "failed",
+                    "summary": f"Execution error: {exc}",
+                    "output_files": [],
+                    "failure_reason": str(exc),
                 },
             }
 
@@ -219,7 +256,7 @@ async def run_agent(
             break
         if route == "increment_retry":
             state = increment_retry(state)
-            yield f"⟳ Step: retry {state['retry_count']}\n"
+            yield json.dumps({"type": "log", "text": f"⟳ Step: retry {state['retry_count']}"})
             continue
 
         state = save_error(state)
@@ -232,6 +269,7 @@ async def run_agent(
             if final["type"] == "success"
             else ("⚠" if final["type"] == "partial" else "✗")
         )
-        yield f"{status_icon} {state['agent_name']} {final['type']}: {final['summary']}\n"
+        yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['type']}"})
+        yield json.dumps({"type": "result", "text": final["summary"]})
 
     return

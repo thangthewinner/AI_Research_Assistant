@@ -1,0 +1,141 @@
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_TIMEOUT = 30000;
+
+async function apiFetch(path: string, options?: RequestInit) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT);
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "Unknown error");
+      throw new Error(`API ${res.status}: ${text}`);
+    }
+    return res;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function fetchProjects() {
+  const res = await apiFetch("/api/projects");
+  return res.json();
+}
+
+export async function createProject(name: string, topic: string) {
+  const res = await apiFetch("/api/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, topic }),
+  });
+  return res.json();
+}
+
+export async function deleteProject(uuid: string) {
+  const res = await apiFetch(`/api/projects/${uuid}`, { method: "DELETE" });
+  return res.json();
+}
+
+export async function fetchProject(uuid: string) {
+  const res = await apiFetch(`/api/projects/${uuid}`);
+  return res.json();
+}
+
+export async function fetchFiles(uuid: string) {
+  const res = await apiFetch(`/api/projects/${uuid}/files`);
+  return res.json();
+}
+
+export async function fetchFile(uuid: string, path: string) {
+  const encoded = encodeURIComponent(path);
+  const res = await apiFetch(`/api/projects/${uuid}/files/${encoded}`);
+  return res.json();
+}
+
+export async function deleteFile(uuid: string, path: string) {
+  const encoded = encodeURIComponent(path);
+  const res = await apiFetch(`/api/projects/${uuid}/files/${encoded}`, {
+    method: "DELETE",
+  });
+  return res.json();
+}
+
+export async function fetchSettings() {
+  const res = await apiFetch("/api/settings");
+  return res.json();
+}
+
+export async function updateSettings(settings: Record<string, unknown>) {
+  const res = await apiFetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+  return res.json();
+}
+
+export async function* streamChat(
+  agentKey: string,
+  message: string,
+  projectUuid: string | null,
+  mode: "ask" | "plan" | "execute" = "execute",
+  signal?: AbortSignal
+) {
+  const response = await fetch(`${API_BASE}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      agent_key: agentKey,
+      message,
+      project_uuid: projectUuid,
+      mode,
+    }),
+    signal,
+  });
+
+  if (!response.ok || !response.body) {
+    throw new Error(`Chat failed: ${response.status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      while (buffer.includes("\n")) {
+        const lineEnd = buffer.indexOf("\n");
+        const line = buffer.slice(0, lineEnd);
+        buffer = buffer.slice(lineEnd + 1);
+
+        if (line.startsWith("event:")) {
+          const eventType = line.slice(6).trim();
+          let dataLine = "";
+          while (buffer.startsWith("data:")) {
+            const dataLineEnd = buffer.indexOf("\n");
+            if (dataLineEnd === -1) {
+              dataLine = buffer.slice(5);
+              buffer = "";
+              break;
+            }
+            dataLine = buffer.slice(5, dataLineEnd);
+            buffer = buffer.slice(dataLineEnd + 1);
+            break;
+          }
+          if (dataLine) {
+            yield eventType + ":data:" + dataLine;
+          }
+        }
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}

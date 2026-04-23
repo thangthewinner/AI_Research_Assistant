@@ -22,3 +22,4 @@ class AgentState(TypedDict):
     step_outputs: dict[str, str]
     result: AgentResult | None
     retry_count: int
+    mode: Literal["ask", "plan", "execute"]

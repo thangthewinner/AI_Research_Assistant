@@ -39,7 +39,7 @@ def extract_key_results(results: dict) -> str:
     return "\n".join(lines)
 
 
-def llm_call(model: str, system: str, user: str) -> str:
+def llm_call(model: str, system: str, user: str) -> str | None:
     """Thin LiteLLM wrapper — never import openai/anthropic directly."""
     from litellm import completion  # type: ignore[import-untyped]
 

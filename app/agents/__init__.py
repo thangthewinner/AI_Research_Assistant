@@ -25,6 +25,8 @@ __all__ = [
 
 # Phase 5 — import all agents to trigger registry.register() at package load
 from app.agents import (  # noqa: F401, E402
+    ask_agent,
+    plan_agent,
     deep_survey,
     idea_spark,
     method_design,
