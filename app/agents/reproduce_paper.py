@@ -130,12 +130,14 @@ async def _implement_code(state: AgentState) -> AgentState:
     settings = get_settings()
     cv = state["context_variables"]
     executor_type = cv.get("executor_type", "uv")
+    prior_lessons = cv.get("prior_lessons", "")
 
     prompt = load_prompt("reproduce_paper", "implement_code")
     p = format_prompt(
         prompt,
         algorithm=cv.get("algorithm", "")[:3000],
         step_name="full_implementation",
+        prior_lessons=f"\nLessons from prior failures:\n{prior_lessons}" if prior_lessons else "",
     )
     code = strip_code_fences(
         await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)

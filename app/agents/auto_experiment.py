@@ -136,6 +136,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
     executor_type: str = cv.get("executor_type", "uv")
     step_results: list[dict] = []
     fix_history: list[dict] = cv.get("fix_history", [])
+    prior_lessons = cv.get("prior_lessons", "")
 
     for step in steps:
         step_name = step.get("name", "unnamed_step")
@@ -143,6 +144,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
         prior_outputs = "\n".join(
             f"[{r['step']}]: {r['output'][:500]}" for r in step_results[-3:]
         )
+        lessons_context = f"\nLessons from prior failures:\n{prior_lessons}" if prior_lessons else ""
 
         # ── generate code ──────────────────────────────────────────────────
         prompt = load_prompt("auto_experiment", "generate_code")
@@ -150,7 +152,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
             prompt,
             step_name=step_name,
             step_description=step_desc,
-            prior_outputs=prior_outputs,
+            prior_outputs=prior_outputs + lessons_context,
         )
         code = strip_code_fences(
                 await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)

@@ -3,10 +3,12 @@ import json
 import uuid as uuid_lib
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from app.agents.state import AgentState
 from app.agents.registry import get as get_agent
 from app.agents.hitl_gate import HITLGateManager
+from app.agents.lesson_store import Lesson, LessonStore, format_lessons
 from app.core.workspace import create_workspace
 from app.core.hardware import get_hardware_info
 from app.core.config import get_settings
@@ -48,7 +50,7 @@ def parse_intent(state: AgentState) -> AgentState:
 
 
 def load_context(state: AgentState) -> AgentState:
-    """Load workspace_path, hardware_info, project_topic."""
+    """Load workspace_path, hardware_info, project_topic, and relevant lessons."""
     settings = get_settings()
     workspace_root = state["context_variables"].get(
         "workspace_root", settings.workspace_root
@@ -60,11 +62,21 @@ def load_context(state: AgentState) -> AgentState:
         "SELECT topic FROM projects WHERE uuid=?", (state["project_uuid"],)
     ).fetchone()
     topic = _row_value(row, "topic", "")
+
+    # Load relevant lessons from prior failures
+    store = LessonStore(workspace_path)
+    lessons = store.get_relevant(state["agent_name"])
+    lessons_text = format_lessons(lessons)
+
     return {
         **state,
         "workspace_path": workspace_path,
         "hardware_info": hw,
         "project_topic": topic,
+        "context_variables": {
+            **state["context_variables"],
+            "prior_lessons": lessons_text,
+        },
         "current_step": "load_context",
     }
 
@@ -285,6 +297,17 @@ async def run_agent(
         )
         yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['type']}"})
         yield json.dumps({"type": "result", "text": final["summary"]})
+
+        # Extract lesson from partial/failed runs
+        if final["type"] in ("partial", "failed") and state.get("workspace_path"):
+            store = LessonStore(state["workspace_path"])
+            store.add(Lesson(
+                agent_name=state["agent_name"],
+                error_type=final["type"],
+                error_summary=(final.get("failure_reason") or final["summary"])[:500],
+                context=state.get("task_input", "")[:300],
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            ))
 
     token_log: list = state.get("token_log", [])
     if token_log:
