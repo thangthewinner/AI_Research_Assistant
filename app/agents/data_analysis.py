@@ -123,7 +123,6 @@ async def _execute_sections(state: AgentState) -> AgentState:
         p = format_prompt(
             prompt,
             section_name=section,
-            # Use absolute path so LLM-generated code can locate the file regardless of CWD
             dataset_path=cv.get("dataset_path", cv.get("dataset_rel", "")),
             schema=json.dumps(cv.get("schema", {}))[:600],
         )
@@ -135,6 +134,18 @@ async def _execute_sections(state: AgentState) -> AgentState:
         if not vr.valid:
             section_outputs.append(
                 {"section": section, "output": f"VALIDATION_FAILED: {vr.errors}", "success": False}
+            )
+            continue
+
+        from app.agents.auto_experiment import _parse_llm_review
+
+        review_prompt = load_prompt("data_analysis", "llm_review")
+        rp = format_prompt(review_prompt, section_name=section, code=code)
+        raw_review = await llm_call(settings.llm_model_fast, rp["system"], rp["user"], state=state)
+        approved, issues = _parse_llm_review(raw_review)
+        if not approved:
+            section_outputs.append(
+                {"section": section, "output": f"LLM_REVIEW_FAILED: {issues[:500]}", "success": False}
             )
             continue
 

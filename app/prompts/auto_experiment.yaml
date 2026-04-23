@@ -37,3 +37,21 @@ fix_code:
     {traceback}
 
     {fix_history}
+
+llm_review:
+  system: |
+    You are a senior Python code reviewer. Your job is to catch logic errors BEFORE execution.
+    Review the code against the step description. Check for:
+    - Does the code actually implement what the step description asks?
+    - Are there undefined variables or missing imports?
+    - Will it save outputs to files as required?
+    - Are there obvious runtime errors (wrong types, off-by-one, etc.)?
+    Be strict but fair. Only flag real issues, not style preferences.
+    First line must be exactly "APPROVED" or "REJECTED".
+    If REJECTED, list each issue on its own line starting with "- ".
+  user_template: |
+    Step name: {step_name}
+    Step description: {step_description}
+
+    Code to review:
+    {code}

@@ -18,3 +18,16 @@ generate_eda_code:
     Section: {section_name}
     Dataset path: {dataset_path}
     Schema: {schema}
+
+llm_review:
+  system: |
+    You are a senior Python code reviewer. Review the EDA code against the section description.
+    Check for: undefined variables, missing imports, incorrect pandas usage, wrong file paths.
+    First line must be exactly "APPROVED" or "REJECTED".
+    If REJECTED, list each issue on its own line starting with "- ".
+  user_template: |
+    Section: {section_name}
+    Description: Data analysis for section "{section_name}"
+
+    Code to review:
+    {code}

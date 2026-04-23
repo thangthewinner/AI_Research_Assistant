@@ -41,6 +41,25 @@ def _format_fix_history(attempts: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _parse_llm_review(raw: str | None) -> tuple[bool, str]:
+    """Parse LLM review response. Returns (approved, issues_text)."""
+    if not raw:
+        return True, ""
+    first_line = raw.strip().split("\n")[0].strip().upper()
+    if first_line == "APPROVED":
+        return True, ""
+    issues = [line.lstrip("- ").strip() for line in raw.strip().split("\n")[1:] if line.strip().startswith("-")]
+    return False, "\n".join(issues)
+
+
+async def _llm_validate(code: str, step_name: str, step_desc: str, settings, state: AgentState) -> tuple[bool, str]:
+    prompt = load_prompt("auto_experiment", "llm_review")
+    p = format_prompt(prompt, step_name=step_name, step_description=step_desc, code=code)
+    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+    approved, issues = _parse_llm_review(raw)
+    return approved, issues
+
+
 # ---------------------------------------------------------------------------
 # Nodes
 # ---------------------------------------------------------------------------
@@ -158,6 +177,24 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
             )
             fix_history.extend(validation_attempts)
             continue
+
+        # ── LLM logic review (phase 2 validation) ──────────────────────────
+        approved, review_issues = await _llm_validate(code, step_name, step_desc, settings, state)
+        if not approved:
+            validation_attempts.append({"attempt": len(validation_attempts) + 1, "errors": [review_issues], "fix_type": "llm_review"})
+            fix_p = load_prompt("auto_experiment", "fix_code")
+            fix_context = _format_fix_history(validation_attempts)
+            fp = format_prompt(fix_p, code=code, traceback=review_issues, fix_history=fix_context)
+            code = strip_code_fences(
+                await llm_call(settings.llm_model_heavy, fp["system"], fp["user"], state=state)
+            )
+            vr = validate_code(code)
+            if not vr.valid:
+                step_results.append(
+                    {"step": step_name, "output": f"LLM_REVIEW_FAILED: {review_issues[:500]}", "success": False}
+                )
+                fix_history.extend(validation_attempts)
+                continue
 
         # ── execute ────────────────────────────────────────────────────────
         output = await _run_code(code, state, executor_type, settings)
