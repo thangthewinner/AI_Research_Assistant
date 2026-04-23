@@ -11,6 +11,9 @@ RELATION_TYPES = (
     "uses_dataset",
     "evaluates_on",
     "implements",
+    "outperforms",
+    "applies_method",
+    "evaluates_with",
 )
 
 
@@ -111,3 +114,126 @@ class KnowledgeGraph:
             params.append(entity_type)
         entities = [dict(row) for row in db.execute(query, params).fetchall()]
         return [self._parse_metadata(entity) for entity in entities]
+
+    # ------------------------------------------------------------------
+    # Structured query methods (inspired by AutoResearchClaw)
+    # ------------------------------------------------------------------
+
+    def find_research_gaps(self, limit: int = 10) -> list[dict]:
+        """Find papers/methods that are cited but don't extend anything.
+
+        These are foundational works with no follow-up — potential gaps
+        where new research could build on them.
+        """
+        db = get_db()
+        query = """
+            SELECT e1.name, e1.entity_type, e1.metadata,
+                   COUNT(DISTINCT r_out.source_uuid) as outgoing_count
+            FROM kg_entities e1
+            LEFT JOIN kg_relations r_in ON r_in.target_uuid = e1.uuid AND r_in.project_uuid = ?
+            LEFT JOIN kg_relations r_out ON r_out.source_uuid = e1.uuid AND r_out.project_uuid = ?
+            WHERE e1.project_uuid = ?
+              AND e1.entity_type IN ('paper', 'method')
+            GROUP BY e1.uuid
+            HAVING outgoing_count = 0 AND COUNT(r_in.uuid) > 0
+            ORDER BY COUNT(r_in.uuid) DESC
+            LIMIT ?
+        """
+        params = [self.project_uuid, self.project_uuid, self.project_uuid, limit]
+        results = [dict(row) for row in db.execute(query, params).fetchall()]
+        return [self._parse_metadata(r) for r in results]
+
+    def find_trending_methods(self, limit: int = 10) -> list[dict]:
+        """Find methods with the most incoming relations (most referenced)."""
+        db = get_db()
+        query = """
+            SELECT e.name, e.entity_type, e.metadata,
+                   COUNT(r.uuid) as reference_count
+            FROM kg_entities e
+            JOIN kg_relations r ON r.target_uuid = e.uuid AND r.project_uuid = ?
+            WHERE e.project_uuid = ? AND e.entity_type = 'method'
+            GROUP BY e.uuid
+            ORDER BY reference_count DESC
+            LIMIT ?
+        """
+        params = [self.project_uuid, self.project_uuid, limit]
+        results = [dict(row) for row in db.execute(query, params).fetchall()]
+        return [self._parse_metadata(r) for r in results]
+
+    def suggest_topics(self, limit: int = 5) -> list[dict]:
+        """Suggest underexplored research areas.
+
+        Looks for datasets or methods that have few relations — areas
+        where more research could add value.
+        """
+        db = get_db()
+        query = """
+            SELECT e.name, e.entity_type, e.metadata,
+                   COUNT(r.uuid) as relation_count
+            FROM kg_entities e
+            LEFT JOIN kg_relations r ON (r.source_uuid = e.uuid OR r.target_uuid = e.uuid)
+                AND r.project_uuid = ?
+            WHERE e.project_uuid = ?
+              AND e.entity_type IN ('dataset', 'method')
+            GROUP BY e.uuid
+            HAVING relation_count <= 2
+            ORDER BY relation_count ASC, e.name
+            LIMIT ?
+        """
+        params = [self.project_uuid, self.project_uuid, limit]
+        results = [dict(row) for row in db.execute(query, params).fetchall()]
+        return [self._parse_metadata(r) for r in results]
+
+    def get_entity_connections(self, entity_name: str) -> dict:
+        """Get all incoming and outgoing connections for an entity."""
+        db = get_db()
+        query = """
+            SELECT 'outgoing' as direction, e2.name as connected_name,
+                   e2.entity_type as connected_type, r.relation_type, r.confidence
+            FROM kg_relations r
+            JOIN kg_entities e1 ON r.source_uuid = e1.uuid
+            JOIN kg_entities e2 ON r.target_uuid = e2.uuid
+            WHERE e1.name = ? AND e1.project_uuid = ? AND r.project_uuid = ?
+            UNION ALL
+            SELECT 'incoming' as direction, e2.name as connected_name,
+                   e2.entity_type as connected_type, r.relation_type, r.confidence
+            FROM kg_relations r
+            JOIN kg_entities e1 ON r.target_uuid = e1.uuid
+            JOIN kg_entities e2 ON r.source_uuid = e2.uuid
+            WHERE e1.name = ? AND e1.project_uuid = ? AND r.project_uuid = ?
+        """
+        params = [entity_name, self.project_uuid, self.project_uuid,
+                  entity_name, self.project_uuid, self.project_uuid]
+        results = [dict(row) for row in db.execute(query, params).fetchall()]
+        return {
+            "entity": entity_name,
+            "connections": results,
+            "total": len(results),
+        }
+
+    def get_graph_summary(self) -> dict:
+        """Return a summary of the knowledge graph for this project."""
+        db = get_db()
+        entity_counts = {}
+        for et in ENTITY_TYPES:
+            row = db.execute(
+                "SELECT COUNT(*) as cnt FROM kg_entities WHERE project_uuid = ? AND entity_type = ?",
+                (self.project_uuid, et),
+            ).fetchone()
+            entity_counts[et] = dict(row)["cnt"]
+
+        relation_counts = {}
+        for rt in RELATION_TYPES:
+            row = db.execute(
+                "SELECT COUNT(*) as cnt FROM kg_relations WHERE project_uuid = ? AND relation_type = ?",
+                (self.project_uuid, rt),
+            ).fetchone()
+            relation_counts[rt] = dict(row)["cnt"]
+
+        return {
+            "project_uuid": self.project_uuid,
+            "entities": entity_counts,
+            "relations": relation_counts,
+            "total_entities": sum(entity_counts.values()),
+            "total_relations": sum(relation_counts.values()),
+        }
