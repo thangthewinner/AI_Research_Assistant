@@ -14,6 +14,9 @@ from app.tools.execution.ssh_executor import SSHExecutor
 from app.tools.search.arxiv_tool import search_arxiv, download_paper_text
 from app.tools.search.semantic_scholar_tool import search_papers, get_paper_details
 from app.tools.search.github_tool import search_repos
+from app.tools.base import BaseTool, ToolResult
+from app.tools.registry import ToolRegistry, get_registry
+from app.tools.execution.tools import UvRunTool, DockerRunTool
 
 __all__ = [
     "validate_code",
@@ -35,4 +38,13 @@ __all__ = [
     "search_papers",
     "get_paper_details",
     "search_repos",
+    "BaseTool",
+    "ToolResult",
+    "ToolRegistry",
+    "get_registry",
+    "UvRunTool",
+    "DockerRunTool",
 ]
+
+get_registry().register(UvRunTool())
+get_registry().register(DockerRunTool())
