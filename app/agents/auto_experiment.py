@@ -89,7 +89,7 @@ async def _plan_experiment(state: AgentState) -> AgentState:
         dataset_name=cv.get("dataset_name", "to be determined by experiment"),
         hardware_info=cv.get("hardware_summary", ""),
     )
-    raw = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
     steps = _parse_steps(raw)
 
     return {
@@ -125,7 +125,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
             prior_outputs=prior_outputs,
         )
         code = strip_code_fences(
-            llm_call(settings.llm_model_heavy, p["system"], p["user"])
+            await llm_call(settings.llm_model_heavy, p["system"], p["user"])
         )
 
         # ── validate → fix loop (max 3) ────────────────────────────────────
@@ -138,7 +138,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
             fix_p = load_prompt("auto_experiment", "fix_code")
             fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors))
             code = strip_code_fences(
-                llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+                await llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
             )
         else:
             # for-else: runs only when loop ends without break (i.e., all 3 validation attempts failed)
@@ -156,7 +156,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
                 fix_p = load_prompt("auto_experiment", "fix_code")
                 fp = format_prompt(fix_p, code=code, traceback=output[-2000:])
                 code = strip_code_fences(
-                    llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+                    await llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
                 )
                 vr = validate_code(code)
                 if not vr.valid:

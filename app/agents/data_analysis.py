@@ -27,7 +27,7 @@ def _parse_sections(raw: str) -> list[str]:
 
 
 def _has_error(output: str) -> bool:
-    return any(kw in output for kw in ("Traceback", "Error:", "[TIMEOUT", "SyntaxError"))
+    return any(kw in output for kw in ("Traceback (most recent call last)", "\nError:", "[TIMEOUT", "SyntaxError:"))
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +97,7 @@ async def _plan_analysis(state: AgentState) -> AgentState:
         dataset_path=cv.get("dataset_rel", ""),
         schema_preview=json.dumps(cv.get("schema", {}))[:800],
     )
-    raw = llm_call(settings.llm_model_fast, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"])
     sections = _parse_sections(raw)
     return {
         **state,
@@ -128,7 +128,7 @@ async def _execute_sections(state: AgentState) -> AgentState:
             schema=json.dumps(cv.get("schema", {}))[:600],
         )
         code = strip_code_fences(
-            llm_call(settings.llm_model_fast, p["system"], p["user"])
+            await llm_call(settings.llm_model_fast, p["system"], p["user"])
         )
 
         vr = validate_code(code)

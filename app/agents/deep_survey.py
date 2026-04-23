@@ -61,7 +61,7 @@ async def _plan_search(state: AgentState) -> AgentState:
         topic=state["project_topic"],
         keywords=state["task_input"],
     )
-    raw = llm_call(settings.llm_model_fast, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"])
     raw = strip_code_fences(raw)  # LLM may wrap JSON in ```json fences
     queries = _parse_json_block(raw, "queries")
     if not queries:
@@ -115,9 +115,9 @@ async def _parallel_search(state: AgentState) -> AgentState:
 
 
 async def _index_papers(state: AgentState) -> AgentState:
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory
 
-    pm = PaperMemory(state["workspace_path"])
+    pm = get_paper_memory(state["workspace_path"])
     papers: list[dict] = state["context_variables"].get("raw_papers", [])
     loop = asyncio.get_running_loop()
 
@@ -136,9 +136,9 @@ async def _index_papers(state: AgentState) -> AgentState:
 
 async def _synthesize(state: AgentState) -> AgentState:
     settings = get_settings()
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory
 
-    pm = PaperMemory(state["workspace_path"])
+    pm = get_paper_memory(state["workspace_path"])
     loop = asyncio.get_running_loop()
     memory_ctx = await loop.run_in_executor(
         None, pm.query_paper, state["project_topic"], 10
@@ -152,7 +152,7 @@ async def _synthesize(state: AgentState) -> AgentState:
 
     prompt = load_prompt("deep_survey", "synthesize")
     p = format_prompt(prompt, papers_list=papers_list, memory_context=memory_text)
-    survey = llm_call(settings.llm_model_fast, p["system"], p["user"])
+    survey = await llm_call(settings.llm_model_fast, p["system"], p["user"])
 
     return {
         **state,

@@ -16,8 +16,7 @@ from app.core.config import get_settings
 
 
 async def _load_context(state: AgentState) -> AgentState:
-    from app.memory.code_memory import CodeMemory
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory, get_code_memory
     from app.tools.filesystem_tool import read_file
 
     ws_root = workspace_root(state["workspace_path"])
@@ -34,8 +33,8 @@ async def _load_context(state: AgentState) -> AgentState:
     except (FileNotFoundError, json.JSONDecodeError):
         papers = []
 
-    pm = PaperMemory(state["workspace_path"])
-    cm = CodeMemory(state["workspace_path"])
+    pm = get_paper_memory(state["workspace_path"])
+    cm = get_code_memory(state["workspace_path"])
     paper_ctx = pm.query_paper(state["project_topic"], n_results=8)
     code_ctx = cm.query_snippet(state["project_topic"], n_results=5)
 
@@ -61,7 +60,7 @@ async def _design_architecture(state: AgentState) -> AgentState:
         idea_description=cv.get("idea_proposal", "")[:2000],
         code_memory_context=cv.get("code_memory_context", ""),
     )
-    architecture = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    architecture = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
     return {
         **state,
         "context_variables": {
@@ -81,7 +80,7 @@ async def _design_algorithm(state: AgentState) -> AgentState:
         architecture=cv.get("architecture", "")[:2000],
         paper_memory_context=cv.get("paper_memory_context", ""),
     )
-    algorithm = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    algorithm = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
     return {
         **state,
         "context_variables": {

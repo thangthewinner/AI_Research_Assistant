@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from app.core.config import get_settings
+from app.core.config import get_settings, reload_settings_from_db
 from app.ui.state_helpers import load_db_settings, save_settings_to_db
 
 router = APIRouter()
@@ -49,4 +49,5 @@ def update_settings(payload: SettingsPayload) -> dict:
         docker_image=data.get("docker_image", ""),
         latex_compiler=data.get("latex_compiler", ""),
     )
+    reload_settings_from_db()
     return {"updated": True, "fields": list(data.keys())}

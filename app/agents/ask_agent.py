@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 from app.agents._helpers import llm_call
 from app.agents.base import case_not_resolved, case_resolved
 from app.agents.state import AgentState
@@ -23,8 +21,7 @@ async def run(state: AgentState) -> AgentState:
         topic = state.get("project_topic", "")
 
         context = f"Project topic: {topic}\n\n" if topic else ""
-        reply = await asyncio.to_thread(
-            llm_call,
+        reply = await llm_call(
             settings.llm_model_fast,
             _SYSTEM_PROMPT,
             f"{context}{user_msg}",

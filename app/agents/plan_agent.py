@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 from app.agents._helpers import llm_call
 from app.agents.base import case_not_resolved, case_partial
 from app.agents.state import AgentState
@@ -46,8 +44,7 @@ async def run(state: AgentState) -> AgentState:
             "any code it will generate or execute, and any external searches it will perform."
         )
 
-        plan = await asyncio.to_thread(
-            llm_call,
+        plan = await llm_call(
             settings.llm_model_fast,
             _SYSTEM_PROMPT,
             user_prompt,

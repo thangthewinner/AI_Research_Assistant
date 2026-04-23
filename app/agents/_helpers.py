@@ -39,11 +39,11 @@ def extract_key_results(results: dict) -> str:
     return "\n".join(lines)
 
 
-def llm_call(model: str, system: str, user: str) -> str | None:
-    """Thin LiteLLM wrapper — never import openai/anthropic directly."""
-    from litellm import completion  # type: ignore[import-untyped]
+async def llm_call(model: str, system: str, user: str) -> str | None:
+    """Async LiteLLM wrapper — never import openai/anthropic directly."""
+    from litellm import acompletion  # type: ignore[import-untyped]
 
-    resp = completion(
+    resp = await acompletion(
         model=model,
         messages=[
             {"role": "system", "content": system},
@@ -55,8 +55,8 @@ def llm_call(model: str, system: str, user: str) -> str | None:
 
 def query_paper_memory(state: AgentState, query: str, n: int = 8) -> str:
     """Query PaperMemory and return formatted context string."""
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory
 
-    pm = PaperMemory(state["workspace_path"])
+    pm = get_paper_memory(state["workspace_path"])
     results = pm.query_paper(query, n_results=n)
     return "\n".join(r["doc"][:400] for r in results)

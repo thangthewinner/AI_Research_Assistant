@@ -70,11 +70,14 @@ class NoveltyChecker:
                 "similar_papers": [],
             }
 
-        # Compute cosine similarities
+        # Compute cosine similarities (skip papers with mismatched embedding dimensions)
+        idea_dim = len(idea_embedding)
         max_sim = 0.0
         for paper in all_papers[:10]:
             paper_emb = paper.get("embedding", [])
             if not paper_emb:
+                continue
+            if len(paper_emb) != idea_dim:
                 continue
             sim = float(
                 np.dot(idea_embedding, paper_emb)

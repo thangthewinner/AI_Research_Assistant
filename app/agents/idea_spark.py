@@ -69,7 +69,7 @@ async def _analyze_gaps(state: AgentState) -> AgentState:
         survey_summary=state["context_variables"].get("survey_summary", "")[:3000],
         memory_context="",
     )
-    gap_analysis = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    gap_analysis = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
     return {
         **state,
         "context_variables": {
@@ -89,7 +89,7 @@ async def _generate_ideas(state: AgentState) -> AgentState:
         topic=state["project_topic"],
         gap_analysis=cv.get("gap_analysis", "")[:2000],
     )
-    raw = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
     ideas = _parse_ideas(raw)
     return {
         **state,
@@ -99,11 +99,10 @@ async def _generate_ideas(state: AgentState) -> AgentState:
 
 
 async def _novelty_check(state: AgentState) -> AgentState:
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory
     from app.tools.novelty_checker import NoveltyChecker
 
-    pm = PaperMemory(state["workspace_path"])
-    # PaperMemory extends VectorMemory — reuse its _embed_fn to avoid a second ChromaDB client
+    pm = get_paper_memory(state["workspace_path"])
     checker = NoveltyChecker(pm, pm._embed_fn)
     ideas: list[dict] = state["context_variables"].get("ideas", [])
 

@@ -16,7 +16,7 @@ from app.tools.filesystem_tool import write_file
 
 
 def _has_error(output: str) -> bool:
-    return any(kw in output for kw in ("Traceback", "Error:", "[TIMEOUT", "SyntaxError"))
+    return any(kw in output for kw in ("Traceback", "\nError:", "[TIMEOUT", "SyntaxError:"))
 
 
 # ---------------------------------------------------------------------------
@@ -58,9 +58,9 @@ async def _parse_paper(state: AgentState) -> AgentState:
 
 async def _index_paper(state: AgentState) -> AgentState:
     import asyncio
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory
 
-    pm = PaperMemory(state["workspace_path"])
+    pm = get_paper_memory(state["workspace_path"])
     loop = asyncio.get_event_loop()
     cv = state["context_variables"]
     paper = cv.get("paper", {})
@@ -75,10 +75,10 @@ async def _index_paper(state: AgentState) -> AgentState:
 
 
 async def _extract_algorithm(state: AgentState) -> AgentState:
-    from app.memory.paper_memory import PaperMemory
+    from app.memory.memory_cache import get_paper_memory
 
     settings = get_settings()
-    pm = PaperMemory(state["workspace_path"])
+    pm = get_paper_memory(state["workspace_path"])
     results = pm.query_paper(
         "implementation details pseudocode algorithm hyperparameters", n_results=10
     )
@@ -86,7 +86,7 @@ async def _extract_algorithm(state: AgentState) -> AgentState:
 
     prompt = load_prompt("reproduce_paper", "extract_algorithm")
     p = format_prompt(prompt, paper_memory_context=context)
-    algorithm = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    algorithm = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
 
     return {
         **state,
@@ -138,7 +138,7 @@ async def _implement_code(state: AgentState) -> AgentState:
         step_name="full_implementation",
     )
     code = strip_code_fences(
-        llm_call(settings.llm_model_heavy, p["system"], p["user"])
+        await llm_call(settings.llm_model_heavy, p["system"], p["user"])
     )
 
     # validate → fix (max 3)
@@ -149,7 +149,7 @@ async def _implement_code(state: AgentState) -> AgentState:
         fix_p = load_prompt("auto_experiment", "fix_code")
         fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors))
         code = strip_code_fences(
-            llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+            await llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
         )
     else:
         return {

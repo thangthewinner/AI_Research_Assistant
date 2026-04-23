@@ -45,7 +45,7 @@ async def _write_section_node(
             f"Prompt '{section_name}' missing placeholder {exc}. "
             f"Update caller kwargs or paper_writing.yaml."
         ) from exc
-    content = llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    content = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
 
     latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
     from app.tools.latex_tool import write_section
