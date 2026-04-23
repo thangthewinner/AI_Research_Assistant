@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     # Pipeline
     hitl_gates_enabled: bool = True
 
+    # Retry
+    llm_retry_max_attempts: int = 3
+    llm_retry_backoff_base: float = 2.0
+    llm_retry_backoff_max: float = 60.0
+
     # Workspace
     workspace_root: str = "./workspaces"
     log_level: str = "INFO"

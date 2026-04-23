@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 import re
 
+import litellm
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+
 from app.agents.state import AgentState, TokenUsage
 
 MODEL_PRICES: dict[str, dict[str, float]] = {
@@ -52,31 +55,55 @@ def extract_key_results(results: dict) -> str:
     return "\n".join(lines)
 
 
+RETRYABLE_EXCEPTIONS = (
+    litellm.RateLimitError,
+    litellm.APIConnectionError,
+    litellm.Timeout,
+    litellm.ServiceUnavailableError,
+    litellm.InternalServerError,
+)
+
+
+def _retry_decorator():
+    from app.core.config import get_settings
+    s = get_settings()
+    return retry(
+        stop=stop_after_attempt(s.llm_retry_max_attempts),
+        wait=wait_exponential(multiplier=s.llm_retry_backoff_base, max=s.llm_retry_backoff_max),
+        retry=retry_if_exception_type(RETRYABLE_EXCEPTIONS),
+        reraise=True,
+    )
+
+
 async def llm_call(model: str, system: str, user: str, *, state: AgentState | None = None) -> str | None:
     from litellm import acompletion  # type: ignore[import-untyped]
 
-    resp = await acompletion(
-        model=model,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-    )
+    @_retry_decorator()
+    async def _call():
+        resp = await acompletion(
+            model=model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        )
 
-    if state is not None:
-        usage = resp.usage
-        prompt_tokens = usage.prompt_tokens if usage else 0
-        completion_tokens = usage.completion_tokens if usage else 0
-        cost = _estimate_cost(prompt_tokens, completion_tokens, model)
-        entry: TokenUsage = {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "model": model,
-            "cost_usd": round(cost, 6),
-        }
-        state.setdefault("token_log", []).append(entry)
+        if state is not None:
+            usage = resp.usage
+            prompt_tokens = usage.prompt_tokens if usage else 0
+            completion_tokens = usage.completion_tokens if usage else 0
+            cost = _estimate_cost(prompt_tokens, completion_tokens, model)
+            entry: TokenUsage = {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "model": model,
+                "cost_usd": round(cost, 6),
+            }
+            state.setdefault("token_log", []).append(entry)
 
-    return resp.choices[0].message.content
+        return resp.choices[0].message.content
+
+    return await _call()
 
 
 def query_paper_memory(state: AgentState, query: str, n: int = 8) -> str:
