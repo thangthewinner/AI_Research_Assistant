@@ -2,6 +2,7 @@ from __future__ import annotations
 import json
 import uuid as uuid_lib
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 
 from app.agents.state import AgentState
 from app.agents.registry import get as get_agent
@@ -298,6 +299,218 @@ async def run_agent(
                 "total_cost_usd": round(total_cost, 4),
                 "calls": len(token_log),
                 "by_model": _aggregate_by_model(token_log),
+            },
+        })
+
+    return
+
+
+# ---------------------------------------------------------------------------
+# Pipeline runner — chain agents with context carryover
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class PipelineStep:
+    agent_name: str
+    task_input: str = ""
+    mode: str = "execute"
+
+
+async def run_pipeline(
+    project_uuid: str,
+    steps: list[PipelineStep],
+    workspace_root: str = "./workspaces",
+    stop_on_failure: bool = True,
+) -> AsyncGenerator[str, None]:
+    """Run a sequence of agents, carrying context_variables between them.
+
+    Each agent gets its own agent_run DB entry. Context (papers, surveys,
+    ideas, etc.) flows from one agent to the next automatically.
+
+    Yields SSE events:
+    - "pipeline": pipeline-level progress (step N of M)
+    - "log": per-agent log messages (forwarded from run_agent)
+    - "result": per-agent results
+    - "cost": aggregated pipeline cost at the end
+    """
+    pipeline_uuid = str(uuid_lib.uuid4())
+    settings = get_settings()
+
+    yield json.dumps({
+        "type": "pipeline",
+        "data": {
+            "pipeline_uuid": pipeline_uuid,
+            "total_steps": len(steps),
+            "status": "started",
+        },
+    })
+
+    # Shared state that carries across agents
+    shared_context: dict = {}
+    shared_token_log: list = []
+    pipeline_results: list[dict] = []
+    pipeline_failed = False
+
+    for i, step in enumerate(steps):
+        agent_name = step.agent_name.lstrip("@").replace("-", "_")
+        task_input = step.task_input
+        mode = step.mode
+
+        yield json.dumps({
+            "type": "pipeline",
+            "data": {
+                "step": i + 1,
+                "total_steps": len(steps),
+                "agent": agent_name,
+                "status": "running",
+            },
+        })
+
+        run_uuid = str(uuid_lib.uuid4())
+        db = get_db()
+        db.execute(
+            "INSERT INTO agent_runs (uuid, project_uuid, agent_name, status, input_payload) VALUES (?,?,?,?,?)",
+            (run_uuid, project_uuid, agent_name, "running", task_input),
+        )
+        db.execute("UPDATE projects SET status='running' WHERE uuid=?", (project_uuid,))
+        db.commit()
+
+        state: AgentState = {
+            "project_uuid": project_uuid,
+            "workspace_path": "",
+            "project_topic": "",
+            "hardware_info": {},
+            "task_input": task_input,
+            "agent_name": agent_name,
+            "messages": [],
+            "context_variables": {
+                **shared_context,
+                "agent_run_uuid": run_uuid,
+                "workspace_root": workspace_root,
+            },
+            "current_step": "",
+            "step_outputs": {},
+            "result": None,
+            "retry_count": 0,
+            "mode": mode,  # type: ignore[typeddict-item]
+            "token_log": [],
+        }
+
+        yield json.dumps({"type": "log", "text": f"⟳ Pipeline [{i+1}/{len(steps)}] @{agent_name}..."})
+
+        try:
+            state = parse_intent(state)
+            state = load_context(state)
+        except Exception as exc:
+            yield json.dumps({"type": "log", "text": f"✗ Setup failed: {exc}"})
+            db.execute(
+                "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
+                (str(exc), run_uuid),
+            )
+            db.commit()
+            if stop_on_failure:
+                pipeline_failed = True
+                break
+            pipeline_results.append({"agent": agent_name, "status": "failed", "error": str(exc)})
+            continue
+
+        while True:
+            try:
+                if state["mode"] == "ask":
+                    state = await get_agent("ask")(state)
+                elif state["mode"] == "plan":
+                    state = await get_agent("plan")(state)
+                else:
+                    state = await dispatch_agent(state)
+            except KeyError:
+                yield json.dumps({"type": "log", "text": f"⚠ Agent '{state['agent_name']}' not yet implemented."})
+                state = {
+                    **state,
+                    "result": {
+                        "type": "partial",
+                        "summary": "stub",
+                        "output_files": [],
+                        "failure_reason": "Agent not implemented",
+                    },
+                }
+            except Exception as exc:
+                yield json.dumps({"type": "log", "text": f"✗ Agent execution failed: {exc}"})
+                state = {
+                    **state,
+                    "result": {
+                        "type": "failed",
+                        "summary": f"Execution error: {exc}",
+                        "output_files": [],
+                        "failure_reason": str(exc),
+                    },
+                }
+
+            route = check_result(state)
+            if route == "save_run":
+                state = save_run(state)
+                if state["result"] and state["result"]["type"] == "success":
+                    state = check_hitl_gate(state)
+                break
+            if route == "increment_retry":
+                state = increment_retry(state)
+                yield json.dumps({"type": "log", "text": f"⟳ Step: retry {state['retry_count']}"})
+                continue
+
+            state = save_error(state)
+            break
+
+        final = state.get("result")
+        if final:
+            status_icon = (
+                "✓" if final["type"] == "success"
+                else ("⚠" if final["type"] == "partial" else "✗")
+            )
+            yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['type']}"})
+            yield json.dumps({"type": "result", "text": final["summary"]})
+
+        # Carry context to next agent
+        shared_context.update(state.get("context_variables", {}))
+        shared_token_log.extend(state.get("token_log", []))
+
+        agent_status = final["type"] if final else "failed"
+        pipeline_results.append({
+            "agent": agent_name,
+            "status": agent_status,
+            "summary": final.get("summary", "") if final else "",
+        })
+
+        if agent_status == "failed" and stop_on_failure:
+            pipeline_failed = True
+            break
+
+    # Pipeline summary
+    success_count = sum(1 for r in pipeline_results if r["status"] == "success")
+    total = len(pipeline_results)
+    yield json.dumps({
+        "type": "pipeline",
+        "data": {
+            "pipeline_uuid": pipeline_uuid,
+            "status": "failed" if pipeline_failed else "completed",
+            "success_count": success_count,
+            "total_steps": total,
+            "results": pipeline_results,
+        },
+    })
+
+    # Aggregated cost
+    if shared_token_log:
+        total_prompt = sum(e["prompt_tokens"] for e in shared_token_log)
+        total_completion = sum(e["completion_tokens"] for e in shared_token_log)
+        total_cost = sum(e["cost_usd"] for e in shared_token_log)
+        yield json.dumps({
+            "type": "cost",
+            "data": {
+                "total_prompt_tokens": total_prompt,
+                "total_completion_tokens": total_completion,
+                "total_cost_usd": round(total_cost, 4),
+                "calls": len(shared_token_log),
+                "by_model": _aggregate_by_model(shared_token_log),
             },
         })
 

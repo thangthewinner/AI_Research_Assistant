@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from app.agents.orchestrator import run_agent
+from app.agents.orchestrator import PipelineStep, run_agent, run_pipeline
 from app.core.config import get_settings
 from app.ui.state_helpers import create_project, persist_message
 
@@ -76,6 +76,68 @@ async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
             yield {
                 "event": "result",
                 "data": json.dumps({"type": "result", "text": f"✗ Error: {exc}"}),
+            }
+
+    return EventSourceResponse(event_generator())
+
+
+class PipelineStepPayload(BaseModel):
+    agent_key: str
+    message: str = ""
+    mode: Literal["ask", "plan", "execute"] = "execute"
+
+
+class PipelinePayload(BaseModel):
+    steps: list[PipelineStepPayload]
+    project_uuid: str | None = None
+    stop_on_failure: bool = True
+
+
+@router.post("/chat/pipeline")
+async def pipeline_stream(payload: PipelinePayload) -> EventSourceResponse:
+    """Run a sequence of agents with context carryover via SSE."""
+    settings = get_settings()
+    workspace_root = settings.workspace_root
+
+    project_uuid = payload.project_uuid
+    if not project_uuid:
+        name = _derive_project_name(payload.steps[0].message if payload.steps else "Pipeline run")
+        pid, _ = create_project(name, "")
+        project_uuid = pid
+
+    steps = [
+        PipelineStep(
+            agent_name=s.agent_key.lstrip("@").replace("-", "_"),
+            task_input=s.message,
+            mode=s.mode,
+        )
+        for s in payload.steps
+    ]
+
+    async def event_generator():
+        if not payload.project_uuid:
+            yield {
+                "event": "project",
+                "data": json.dumps(
+                    {"type": "project_created", "uuid": project_uuid, "name": _derive_project_name(payload.steps[0].message if payload.steps else "Pipeline run")}
+                ),
+            }
+        try:
+            async for raw_chunk in run_pipeline(project_uuid, steps, workspace_root, payload.stop_on_failure):
+                parsed = json.loads(raw_chunk)
+                evt_type = parsed.get("type", "result")
+                if evt_type == "pipeline":
+                    yield {"event": "pipeline", "data": raw_chunk}
+                elif evt_type == "log":
+                    yield {"event": "log", "data": raw_chunk}
+                elif evt_type == "result":
+                    yield {"event": "result", "data": raw_chunk}
+                elif evt_type == "cost":
+                    yield {"event": "cost", "data": raw_chunk}
+        except Exception as exc:
+            yield {
+                "event": "result",
+                "data": json.dumps({"type": "result", "text": f"✗ Pipeline error: {exc}"}),
             }
 
     return EventSourceResponse(event_generator())
