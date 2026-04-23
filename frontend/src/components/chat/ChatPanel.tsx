@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Send, Bot, User, Loader2, Play, AtSign, ChevronDown } from "lucide-react";
 import { streamChat, fetchProject } from "@/lib/api";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 interface Message {
   role: "user" | "assistant";
@@ -250,39 +252,23 @@ export function ChatPanel({ activeProject, onSelectProject, onProjectCreated, on
     setMessages((prev) => [...prev, { role: "assistant", content: "", mode: sendMode }]);
 
     try {
-      for await (const chunk of streamChat(sendAgent, msg, activeProject, sendMode, controller.signal)) {
-        const colonIdx = chunk.indexOf(":");
-        if (colonIdx === -1) continue;
-        const eventType = chunk.slice(0, colonIdx);
-        const jsonStr = chunk.slice(colonIdx + 1);
-
+      for await (const { eventType, data } of streamChat(sendAgent, msg, activeProject, sendMode, controller.signal)) {
         if (eventType === "project") {
-          try {
-            const data = JSON.parse(jsonStr);
-            if (data.uuid) {
-              onSelectProject(data.uuid);
-              onProjectCreated();
-            }
-          } catch (err) {
-            console.error("Failed to parse project event:", err);
+          if ((data as { uuid?: string }).uuid) {
+            onSelectProject((data as { uuid: string }).uuid);
+            onProjectCreated();
           }
           continue;
         }
 
-        let parsed: { type?: string; text?: string } | null = null;
-        try {
-          parsed = JSON.parse(jsonStr);
-        } catch {
-          parsed = null;
-        }
-
-        if (eventType === "log" && parsed && parsed.type === "log" && parsed.text) {
-          onLog(parsed.text);
+        if (eventType === "log" && (data as { type?: string; text?: string }).type === "log") {
+          onLog((data as { text: string }).text);
           continue;
         }
 
-        const text = parsed?.text ?? (parsed ? jsonStr : chunk);
-        assistantContent += text;
+        if (eventType === "result" && (data as { text?: string }).text) {
+          assistantContent += (data as { text: string }).text;
+        }
 
         setMessages((prev) => {
           const copy = [...prev];
@@ -432,13 +418,15 @@ export function ChatPanel({ activeProject, onSelectProject, onProjectCreated, on
                 <Bot className="w-5 h-5 mt-1 text-indigo-600 shrink-0" />
               )}
               <div
-                className={`max-w-[80%] p-3 rounded-lg whitespace-pre-wrap text-sm ${
+                className={`max-w-[80%] p-3 rounded-lg text-sm ${
                   m.role === "user"
                     ? "bg-indigo-600 text-white"
                     : "bg-slate-100 text-slate-800"
                 }`}
               >
-                {m.content || "…"}
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {m.content || "…"}
+                </ReactMarkdown>
               </div>
               {m.role === "user" && (
                 <User className="w-5 h-5 mt-1 text-slate-500 shrink-0" />

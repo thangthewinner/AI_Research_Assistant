@@ -130,7 +130,11 @@ export async function* streamChat(
             break;
           }
           if (dataLine) {
-            yield eventType + ":data:" + dataLine;
+            try {
+              yield { eventType, data: JSON.parse(dataLine) } as { eventType: string; data: Record<string, unknown> };
+            } catch {
+              // Malformed JSON, skip
+            }
           }
         }
       }
