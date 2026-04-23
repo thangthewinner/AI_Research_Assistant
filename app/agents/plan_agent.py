@@ -48,6 +48,7 @@ async def run(state: AgentState) -> AgentState:
             settings.llm_model_fast,
             _SYSTEM_PROMPT,
             user_prompt,
+            state=state,
         )
         if plan is None:
             return case_not_resolved(state, "Plan agent failed: LLM returned empty response")

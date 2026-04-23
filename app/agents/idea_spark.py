@@ -69,7 +69,7 @@ async def _analyze_gaps(state: AgentState) -> AgentState:
         survey_summary=state["context_variables"].get("survey_summary", "")[:3000],
         memory_context="",
     )
-    gap_analysis = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    gap_analysis = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
     return {
         **state,
         "context_variables": {
@@ -89,7 +89,7 @@ async def _generate_ideas(state: AgentState) -> AgentState:
         topic=state["project_topic"],
         gap_analysis=cv.get("gap_analysis", "")[:2000],
     )
-    raw = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
     ideas = _parse_ideas(raw)
     return {
         **state,

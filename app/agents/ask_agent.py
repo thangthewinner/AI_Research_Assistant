@@ -25,6 +25,7 @@ async def run(state: AgentState) -> AgentState:
             settings.llm_model_fast,
             _SYSTEM_PROMPT,
             f"{context}{user_msg}",
+            state=state,
         )
         if reply is None:
             return case_not_resolved(state, "Ask agent failed: LLM returned empty response")

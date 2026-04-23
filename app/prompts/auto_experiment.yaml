@@ -27,6 +27,7 @@ generate_code:
 fix_code:
   system: |
     You are a Python debugger. Fix the following code that raised an error.
+    If previous fix attempts are shown, learn from them — do NOT repeat the same approach that already failed.
     Return ONLY the corrected Python code. No explanations.
   user_template: |
     Original code:
@@ -34,3 +35,5 @@ fix_code:
 
     Error:
     {traceback}
+
+    {fix_history}

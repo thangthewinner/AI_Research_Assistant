@@ -86,7 +86,7 @@ async def _extract_algorithm(state: AgentState) -> AgentState:
 
     prompt = load_prompt("reproduce_paper", "extract_algorithm")
     p = format_prompt(prompt, paper_memory_context=context)
-    algorithm = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    algorithm = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
 
     return {
         **state,
@@ -138,7 +138,7 @@ async def _implement_code(state: AgentState) -> AgentState:
         step_name="full_implementation",
     )
     code = strip_code_fences(
-        await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+        await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
     )
 
     # validate → fix (max 3)
@@ -147,9 +147,9 @@ async def _implement_code(state: AgentState) -> AgentState:
         if vr.valid:
             break
         fix_p = load_prompt("auto_experiment", "fix_code")
-        fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors))
+        fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors), fix_history="")
         code = strip_code_fences(
-            await llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+            await llm_call(settings.llm_model_heavy, fp["system"], fp["user"], state=state)
         )
     else:
         return {

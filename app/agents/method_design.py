@@ -60,7 +60,7 @@ async def _design_architecture(state: AgentState) -> AgentState:
         idea_description=cv.get("idea_proposal", "")[:2000],
         code_memory_context=cv.get("code_memory_context", ""),
     )
-    architecture = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    architecture = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
     return {
         **state,
         "context_variables": {
@@ -80,7 +80,7 @@ async def _design_algorithm(state: AgentState) -> AgentState:
         architecture=cv.get("architecture", "")[:2000],
         paper_memory_context=cv.get("paper_memory_context", ""),
     )
-    algorithm = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    algorithm = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
     return {
         **state,
         "context_variables": {

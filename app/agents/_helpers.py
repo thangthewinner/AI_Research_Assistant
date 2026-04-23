@@ -3,23 +3,37 @@ from __future__ import annotations
 import os
 import re
 
-from app.agents.state import AgentState
+from app.agents.state import AgentState, TokenUsage
+
+MODEL_PRICES: dict[str, dict[str, float]] = {
+    "openai/gpt-4o": {"prompt": 2.50 / 1_000_000, "completion": 10.00 / 1_000_000},
+    "openai/gpt-4o-mini": {"prompt": 0.15 / 1_000_000, "completion": 0.60 / 1_000_000},
+    "openai/gpt-4.1": {"prompt": 2.00 / 1_000_000, "completion": 8.00 / 1_000_000},
+    "openai/gpt-4.1-mini": {"prompt": 0.40 / 1_000_000, "completion": 1.60 / 1_000_000},
+    "openai/o3": {"prompt": 10.00 / 1_000_000, "completion": 40.00 / 1_000_000},
+    "openai/o4-mini": {"prompt": 1.10 / 1_000_000, "completion": 4.40 / 1_000_000},
+    "anthropic/claude-sonnet-4-20250514": {"prompt": 3.00 / 1_000_000, "completion": 15.00 / 1_000_000},
+    "anthropic/claude-3-5-sonnet-20241022": {"prompt": 3.00 / 1_000_000, "completion": 15.00 / 1_000_000},
+    "anthropic/claude-3-haiku-20240307": {"prompt": 0.25 / 1_000_000, "completion": 1.25 / 1_000_000},
+}
+
+
+def _estimate_cost(prompt_tokens: int, completion_tokens: int, model: str) -> float:
+    prices = MODEL_PRICES.get(model) or MODEL_PRICES["openai/gpt-4o-mini"]
+    return prompt_tokens * prices["prompt"] + completion_tokens * prices["completion"]
 
 
 def workspace_root(workspace_path: str) -> str:
-    """Return workspace root (parent of project UUID dir)."""
     return os.path.dirname(os.path.dirname(workspace_path))
 
 
 def strip_code_fences(code: str) -> str:
-    """Remove ```python ... ``` wrappers from LLM output."""
     code = re.sub(r"^```(?:python)?\n?", "", code.strip())
     code = re.sub(r"\n?```$", "", code)
     return code.strip()
 
 
 def format_refs(papers: list[dict]) -> str:
-    """Format papers list as citation string for prompts."""
     return "\n".join(
         f"- [{p.get('arxiv_id', '?')}] {p.get('title', '')} ({p.get('year', '')})"
         for p in papers[:20]
@@ -27,7 +41,6 @@ def format_refs(papers: list[dict]) -> str:
 
 
 def extract_key_results(results: dict) -> str:
-    """Extract summary string from results.json for prompts."""
     steps = results.get("step_results", [])
     if not steps:
         return "No results available."
@@ -39,8 +52,7 @@ def extract_key_results(results: dict) -> str:
     return "\n".join(lines)
 
 
-async def llm_call(model: str, system: str, user: str) -> str | None:
-    """Async LiteLLM wrapper — never import openai/anthropic directly."""
+async def llm_call(model: str, system: str, user: str, *, state: AgentState | None = None) -> str | None:
     from litellm import acompletion  # type: ignore[import-untyped]
 
     resp = await acompletion(
@@ -50,6 +62,20 @@ async def llm_call(model: str, system: str, user: str) -> str | None:
             {"role": "user", "content": user},
         ],
     )
+
+    if state is not None:
+        usage = resp.usage
+        prompt_tokens = usage.prompt_tokens if usage else 0
+        completion_tokens = usage.completion_tokens if usage else 0
+        cost = _estimate_cost(prompt_tokens, completion_tokens, model)
+        entry: TokenUsage = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "model": model,
+            "cost_usd": round(cost, 6),
+        }
+        state.setdefault("token_log", []).append(entry)
+
     return resp.choices[0].message.content
 
 

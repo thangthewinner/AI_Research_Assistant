@@ -97,7 +97,7 @@ async def _plan_analysis(state: AgentState) -> AgentState:
         dataset_path=cv.get("dataset_rel", ""),
         schema_preview=json.dumps(cv.get("schema", {}))[:800],
     )
-    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
     sections = _parse_sections(raw)
     return {
         **state,
@@ -128,7 +128,7 @@ async def _execute_sections(state: AgentState) -> AgentState:
             schema=json.dumps(cv.get("schema", {}))[:600],
         )
         code = strip_code_fences(
-            await llm_call(settings.llm_model_fast, p["system"], p["user"])
+            await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
         )
 
         vr = validate_code(code)

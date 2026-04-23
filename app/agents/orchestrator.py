@@ -158,6 +158,18 @@ def check_hitl_gate(state: AgentState) -> AgentState:
 VALID_MODES = {"ask", "plan", "execute"}
 
 
+def _aggregate_by_model(token_log: list[dict]) -> dict[str, dict]:
+    models: dict[str, dict] = {}
+    for entry in token_log:
+        m = entry["model"]
+        if m not in models:
+            models[m] = {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0}
+        models[m]["prompt_tokens"] += entry["prompt_tokens"]
+        models[m]["completion_tokens"] += entry["completion_tokens"]
+        models[m]["cost_usd"] = round(models[m]["cost_usd"] + entry["cost_usd"], 6)
+    return models
+
+
 async def run_agent(
     agent_name: str,
     task_input: str,
@@ -198,6 +210,7 @@ async def run_agent(
         "result": None,
         "retry_count": 0,
         "mode": mode,  # type: ignore[typeddict-item]
+        "token_log": [],
     }
 
     yield json.dumps({"type": "log", "text": f"⟳ Starting @{agent_name} (mode: {mode})..."})
@@ -271,5 +284,21 @@ async def run_agent(
         )
         yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['type']}"})
         yield json.dumps({"type": "result", "text": final["summary"]})
+
+    token_log: list = state.get("token_log", [])
+    if token_log:
+        total_prompt = sum(e["prompt_tokens"] for e in token_log)
+        total_completion = sum(e["completion_tokens"] for e in token_log)
+        total_cost = sum(e["cost_usd"] for e in token_log)
+        yield json.dumps({
+            "type": "cost",
+            "data": {
+                "total_prompt_tokens": total_prompt,
+                "total_completion_tokens": total_completion,
+                "total_cost_usd": round(total_cost, 4),
+                "calls": len(token_log),
+                "by_model": _aggregate_by_model(token_log),
+            },
+        })
 
     return

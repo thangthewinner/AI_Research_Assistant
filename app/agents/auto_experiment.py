@@ -26,11 +26,19 @@ def _parse_steps(raw: str) -> list[dict]:
 
 
 def _has_error(output: str) -> bool:
-    # Use specific patterns to avoid false positives like "Standard Error:" or "No Error:"
     return any(
         kw in output
         for kw in ("Traceback (most recent call last)", "\nError:", "[TIMEOUT", "SyntaxError:")
     )
+
+
+def _format_fix_history(attempts: list[dict]) -> str:
+    if not attempts:
+        return ""
+    lines = ["Previous fix attempts:"]
+    for a in attempts:
+        lines.append(f"- Attempt {a['attempt']} ({a['fix_type']}): {a.get('error_snippet', a.get('errors', ''))[:300]}")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +97,7 @@ async def _plan_experiment(state: AgentState) -> AgentState:
         dataset_name=cv.get("dataset_name", "to be determined by experiment"),
         hardware_info=cv.get("hardware_summary", ""),
     )
-    raw = await llm_call(settings.llm_model_heavy, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
     steps = _parse_steps(raw)
 
     return {
@@ -108,6 +116,7 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
     steps: list[dict] = cv.get("experiment_steps", [])
     executor_type: str = cv.get("executor_type", "uv")
     step_results: list[dict] = []
+    fix_history: list[dict] = cv.get("fix_history", [])
 
     for step in steps:
         step_name = step.get("name", "unnamed_step")
@@ -125,38 +134,48 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
             prior_outputs=prior_outputs,
         )
         code = strip_code_fences(
-            await llm_call(settings.llm_model_heavy, p["system"], p["user"])
-        )
+                await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
+            )
 
         # ── validate → fix loop (max 3) ────────────────────────────────────
         from app.tools.validation.code_validator import validate_code
 
+        validation_attempts: list[dict] = []
         for _attempt in range(3):
             vr = validate_code(code)
             if vr.valid:
                 break
+            validation_attempts.append({"attempt": _attempt + 1, "errors": vr.errors, "fix_type": "validation"})
             fix_p = load_prompt("auto_experiment", "fix_code")
-            fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors))
+            fix_context = _format_fix_history(validation_attempts)
+            fp = format_prompt(fix_p, code=code, traceback="\n".join(vr.errors), fix_history=fix_context)
             code = strip_code_fences(
-                await llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
-            )
+                    await llm_call(settings.llm_model_heavy, fp["system"], fp["user"], state=state)
+                )
         else:
-            # for-else: runs only when loop ends without break (i.e., all 3 validation attempts failed)
             step_results.append(
                 {"step": step_name, "output": "VALIDATION_FAILED", "success": False}
             )
+            fix_history.extend(validation_attempts)
             continue
 
         # ── execute ────────────────────────────────────────────────────────
         output = await _run_code(code, state, executor_type, settings)
 
         # ── auto-fix on runtime error (max 3) ──────────────────────────────
+        runtime_fixes: list[dict] = []
         if _has_error(output):
             for _fix in range(3):
+                runtime_fixes.append({
+                    "attempt": _fix + 1,
+                    "error_snippet": output[-800:],
+                    "fix_type": "runtime",
+                })
                 fix_p = load_prompt("auto_experiment", "fix_code")
-                fp = format_prompt(fix_p, code=code, traceback=output[-2000:])
+                fix_context = _format_fix_history(runtime_fixes)
+                fp = format_prompt(fix_p, code=code, traceback=output[-2000:], fix_history=fix_context)
                 code = strip_code_fences(
-                    await llm_call(settings.llm_model_heavy, fp["system"], fp["user"])
+                    await llm_call(settings.llm_model_heavy, fp["system"], fp["user"], state=state)
                 )
                 vr = validate_code(code)
                 if not vr.valid:
@@ -167,12 +186,14 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
 
         success = not _has_error(output)
         step_results.append({"step": step_name, "output": output[:3000], "success": success})
+        fix_history.extend(runtime_fixes)
 
     return {
         **state,
         "context_variables": {
             **state["context_variables"],
             "step_results": step_results,
+            "fix_history": fix_history,
         },
         "current_step": "execute_all_steps",
     }

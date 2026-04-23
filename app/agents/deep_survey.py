@@ -61,7 +61,7 @@ async def _plan_search(state: AgentState) -> AgentState:
         topic=state["project_topic"],
         keywords=state["task_input"],
     )
-    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"])
+    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
     raw = strip_code_fences(raw)  # LLM may wrap JSON in ```json fences
     queries = _parse_json_block(raw, "queries")
     if not queries:
@@ -134,25 +134,35 @@ async def _index_papers(state: AgentState) -> AgentState:
     return {**state, "current_step": "index_papers"}
 
 
+PAPERS_SUFFICIENT_THRESHOLD = 10
+
+
 async def _synthesize(state: AgentState) -> AgentState:
     settings = get_settings()
-    from app.memory.memory_cache import get_paper_memory
 
-    pm = get_paper_memory(state["workspace_path"])
-    loop = asyncio.get_running_loop()
-    memory_ctx = await loop.run_in_executor(
-        None, pm.query_paper, state["project_topic"], 10
-    )
     papers: list[dict] = state["context_variables"].get("deduped_papers", [])
     papers_list = "\n".join(
         f"- {p.get('title', '')} ({p.get('year', '')}) — {p.get('abstract', '')[:200]}"
         for p in papers[:30]
     )
-    memory_text = "\n".join(r["doc"][:300] for r in memory_ctx)
 
-    prompt = load_prompt("deep_survey", "synthesize")
-    p = format_prompt(prompt, papers_list=papers_list, memory_context=memory_text)
-    survey = await llm_call(settings.llm_model_fast, p["system"], p["user"])
+    if len(papers) >= PAPERS_SUFFICIENT_THRESHOLD:
+        prompt = load_prompt("deep_survey", "synthesize")
+        p = format_prompt(prompt, papers_list=papers_list, memory_context="")
+        survey = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+    else:
+        from app.memory.memory_cache import get_paper_memory
+
+        pm = get_paper_memory(state["workspace_path"])
+        loop = asyncio.get_running_loop()
+        memory_ctx = await loop.run_in_executor(
+            None, pm.query_paper, state["project_topic"], 10
+        )
+        memory_text = "\n".join(r["doc"][:300] for r in memory_ctx)
+
+        prompt = load_prompt("deep_survey", "synthesize")
+        p = format_prompt(prompt, papers_list=papers_list, memory_context=memory_text)
+        survey = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
 
     return {
         **state,
