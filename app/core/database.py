@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS projects (
     status         TEXT NOT NULL DEFAULT 'idle'
                    CHECK (status IN ('idle', 'running', 'error')),
     workspace_path TEXT NOT NULL,
+    deadline       TEXT,
     created_at     TEXT DEFAULT (datetime('now')),
     updated_at     TEXT DEFAULT (datetime('now'))
 );
@@ -140,6 +141,16 @@ def init_db(engine: Engine | None = None) -> None:
                 {"k": key, "v": value},
             )
         conn.commit()
+
+    # Migration: add deadline column to existing projects tables
+    db_path = engine.url.database
+    import sqlite3
+    with sqlite3.connect(db_path) as conn:
+        cursor = conn.execute("PRAGMA table_info(projects)")
+        columns = [row[1] for row in cursor.fetchall()]
+        if "deadline" not in columns:
+            conn.execute("ALTER TABLE projects ADD COLUMN deadline TEXT")
+            conn.commit()
 
 
 import sqlite3
