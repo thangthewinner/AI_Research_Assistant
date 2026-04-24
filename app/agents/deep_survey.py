@@ -74,34 +74,22 @@ async def _plan_search(state: AgentState) -> AgentState:
 
 
 async def _parallel_search(state: AgentState) -> AgentState:
-    from app.tools.search.arxiv_tool import search_arxiv
+    from app.tools.search.unified_search import search_with_fallback
     from app.tools.search.github_tool import search_repos
-    from app.tools.search.semantic_scholar_tool import search_papers
 
     queries: list[str] = state["context_variables"].get("queries", [])
-    all_arxiv: list[dict] = []
-    all_ss: list[dict] = []
+    all_papers: list[dict] = []
     all_gh: list[dict] = []
 
-    loop = asyncio.get_running_loop()
-
-    async def _fetch(q: str) -> tuple[list[dict], list[dict], list[dict]]:
-        arxiv = await loop.run_in_executor(None, search_arxiv, q, 20)
-        ss, gh = await asyncio.gather(search_papers(q, 20), search_repos(q, 5))
-        return arxiv, ss, gh
+    async def _fetch(q: str) -> tuple[list[dict], list[dict]]:
+        search_result = await search_with_fallback(q, limit=20)
+        gh = await search_repos(q, 5)
+        return search_result.papers, gh
 
     results = await asyncio.gather(*[_fetch(q) for q in queries[:5]])
-    for arxiv, ss, gh in results:
-        all_arxiv.extend(arxiv)
-        all_ss.extend(ss)
+    for papers, gh in results:
+        all_papers.extend(papers)
         all_gh.extend(gh)
-
-    # Normalise Semantic Scholar results to match arXiv schema
-    for p in all_ss:
-        p.setdefault("arxiv_id", None)
-        p.setdefault("abstract", "")
-
-    all_papers = all_arxiv + all_ss
 
     return {
         **state,
