@@ -17,7 +17,7 @@ _ERROR_CATEGORIES = [
     ("resource", ["MemoryError", "Disk full", "out of memory", "OutOfMemoryError"]),
     ("timeout", ["TimeoutError", "timed out", "TIMEOUT", "took too long"]),
     ("data", ["FileNotFoundError", "NotFoundError", "CSV error", "JSONDecodeError"]),
-    ("dependency", ["VersionConflict", "Incompatible version", "pip install", "requirement"]),
+    ("dependency", ["VersionConflict", "Incompatible version", "pip install", "requirement", "version conflict"]),
     ("hardware", ["CUDA error", "GPU error", "cuda out of memory", "device not found"]),
 ]
 
