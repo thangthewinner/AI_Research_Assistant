@@ -37,7 +37,9 @@ def _format_fix_history(attempts: list[dict]) -> str:
         return ""
     lines = ["Previous fix attempts:"]
     for a in attempts:
-        lines.append(f"- Attempt {a['attempt']} ({a['fix_type']}): {a.get('error_snippet', a.get('errors', ''))[:300]}")
+        diag = a.get("diagnosis", "")
+        snippet = a.get("error_snippet", a.get("errors", "") or "")
+        lines.append(f"- Attempt {a['attempt']} ({a['fix_type']}): {diag} {snippet}"[:500])
     return "\n".join(lines)
 
 
@@ -204,15 +206,30 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
         # ── auto-fix on runtime error (max 3) ──────────────────────────────
         runtime_fixes: list[dict] = []
         if _has_error(output):
+            from app.tools.validation.diagnosis_tool import diagnose
+
             for _fix in range(3):
+                diag = diagnose(output[-1000:])
+                diag_context = (
+                    f"[DIAGNOSIS category={diag.category}] "
+                    f"[severity={diag.severity}] "
+                    f"[root_cause={diag.root_cause}] "
+                    f"[suggestion={diag.suggestion}]"
+                )
                 runtime_fixes.append({
                     "attempt": _fix + 1,
                     "error_snippet": output[-800:],
                     "fix_type": "runtime",
+                    "diagnosis": diag_context,
                 })
                 fix_p = load_prompt("auto_experiment", "fix_code")
                 fix_context = _format_fix_history(runtime_fixes)
-                fp = format_prompt(fix_p, code=code, traceback=output[-2000:], fix_history=fix_context)
+                fp = format_prompt(
+                    fix_p,
+                    code=code,
+                    traceback=diag_context + "\n\nOriginal error:\n" + output[-2000:],
+                    fix_history=fix_context,
+                )
                 code = strip_code_fences(
                     await llm_call(settings.llm_model_heavy, fp["system"], fp["user"], state=state)
                 )
@@ -221,6 +238,17 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
                     continue
                 output = await _run_code(code, state, executor_type, settings)
                 if not _has_error(output):
+                    break
+                diag = diagnose(output[-1000:])
+                if diag.category == "resource" and _fix >= 1:
+                    step_results.append(
+                        {
+                            "step": step_name,
+                            "output": f"RESOURCE_LIMIT_REACHED after {diag.suggestion}",
+                            "success": False,
+                            "diagnosis": diag_context,
+                        }
+                    )
                     break
 
         success = not _has_error(output)
