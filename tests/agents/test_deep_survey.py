@@ -44,6 +44,9 @@ async def test_deep_survey_success_flow(monkeypatch):
     async def _index(s):
         return s
 
+    async def _verify(s):
+        return s
+
     async def _synth(s):
         return {
             **s,
@@ -56,6 +59,7 @@ async def test_deep_survey_success_flow(monkeypatch):
     monkeypatch.setattr("app.agents.deep_survey._plan_search", _plan)
     monkeypatch.setattr("app.agents.deep_survey._parallel_search", _search)
     monkeypatch.setattr("app.agents.deep_survey._index_papers", _index)
+    monkeypatch.setattr("app.agents.deep_survey._verify_citations", _verify)
     monkeypatch.setattr("app.agents.deep_survey._synthesize", _synth)
     monkeypatch.setattr("app.agents.deep_survey._write_files", _write)
 

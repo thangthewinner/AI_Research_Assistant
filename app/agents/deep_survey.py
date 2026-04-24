@@ -237,6 +237,37 @@ async def _synthesize(state: AgentState) -> AgentState:
     }
 
 
+async def _verify_citations(state: AgentState) -> AgentState:
+    from app.tools.search.citation_verifier import verify_citation
+
+    papers: list[dict] = state["context_variables"].get("deduped_papers", [])
+    reading_results: list[dict] = state["context_variables"].get("paper_reading_results", [])
+    reading_map = {r.get("paper_id"): r for r in reading_results}
+
+    verified = []
+    uncertain = []
+    for p in papers:
+        paper_id = p.get("arxiv_id") or (p.get("openalex_id") or "").split("/")[-1]
+        text_sample = None
+        if paper_id in reading_map:
+            text_sample = reading_map[paper_id].get("text", "")
+        result = verify_citation(p, p, text_sample)
+        if result["verified"]:
+            verified.append(p)
+        else:
+            uncertain.append({**p, "verification_issues": result["issues"]})
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "verified_papers": verified,
+            "uncertain_papers": uncertain,
+        },
+        "current_step": "verify_citations",
+    }
+
+
 async def _write_files(state: AgentState) -> AgentState:
     from app.tools.filesystem_tool import write_file
 
@@ -276,7 +307,6 @@ async def run(state: AgentState) -> AgentState:
         state = await _plan_search(state)
         state = await _parallel_search(state)
         state = await _index_papers(state)
-
         papers = _deduplicate(state["context_variables"].get("raw_papers", []))
         state = {
             **state,
@@ -285,7 +315,7 @@ async def run(state: AgentState) -> AgentState:
                 "deduped_papers": papers,
             },
         }
-
+        state = await _verify_citations(state)
         state = await _synthesize(state)
         state = await _write_files(state)
 
