@@ -27,6 +27,7 @@ dependencies = [
     "fastapi>=0.136.0",
     "uvicorn>=0.45.0",
     "sse-starlette>=3.3.4",
+    "pdfminer-six>=20260107",
 ]
 
 [tool.pytest.ini_options]

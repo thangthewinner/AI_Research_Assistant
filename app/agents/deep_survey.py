@@ -104,22 +104,97 @@ async def _parallel_search(state: AgentState) -> AgentState:
 
 async def _index_papers(state: AgentState) -> AgentState:
     from app.memory.memory_cache import get_paper_memory
+    from app.tools.search.paper_reader_tool import (
+        download_pdf,
+        extract_text_from_pdf,
+        split_into_chunks,
+    )
 
     pm = get_paper_memory(state["workspace_path"])
     papers: list[dict] = state["context_variables"].get("raw_papers", [])
+    pdf_dir = f"{state['workspace_path']}/pdfs"
+    Path(pdf_dir).mkdir(parents=True, exist_ok=True)
     loop = asyncio.get_running_loop()
 
-    for p in papers:
-        content = f"{p.get('title', '')}\n{p.get('abstract', '')}"
-        paper_id = (
-            p.get("arxiv_id")
-            or p.get("paper_id")
-            or p.get("title", "unknown")[:40].replace(" ", "_")
-        )
-        title = p.get("title", "")
-        await loop.run_in_executor(None, pm.add_paper, content, paper_id, title)
+    paper_reading_results = []
 
-    return {**state, "current_step": "index_papers"}
+    async def _read_paper(p: dict) -> dict | None:
+        pdf_url = p.get("pdf_url")
+        if not pdf_url:
+            return None
+        aid = p.get("arxiv_id") or (p.get("openalex_id", "") or "").split("/")[-1]
+        pdf_path = os.path.join(pdf_dir, f"{aid[:20]}.pdf")
+        ok = await download_pdf(pdf_url, pdf_path)
+        if not ok:
+            return None
+        raw_text = await loop.run_in_executor(
+            None, extract_text_from_pdf, pdf_path, 0
+        )
+        if not raw_text or len(raw_text) < 200:
+            return None
+        chunks = await loop.run_in_executor(
+            None, split_into_chunks, raw_text, 4096
+        )
+        math_blocks = await _extract_math_llm(raw_text[:3000], state)
+        return {
+            "paper_id": aid,
+            "title": p.get("title", ""),
+            "pdf_path": pdf_path,
+            "text": raw_text,
+            "chunks": chunks,
+            "math": math_blocks,
+        }
+
+    results = await asyncio.gather(*[_read_paper(p) for p in papers[:10]])
+    for result in results:
+        if result is None:
+            continue
+        paper_reading_results.append(result)
+        content = f"{result['title']}\n{result['text'][:4000]}"
+        paper_id = result["paper_id"]
+        for i, chunk in enumerate(result.get("chunks", [])[:5]):
+            chunk_id = f"{paper_id}_chunk_{i}"
+            chunk_meta = {
+                "title": result["title"],
+                "paper_id": paper_id,
+                "chunk_index": i,
+                "has_math": bool(result.get("math")),
+            }
+            await loop.run_in_executor(
+                None, pm.upsert, pm.COLLECTION, [chunk], [chunk_id], [chunk_meta]
+            )
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "paper_reading_results": paper_reading_results,
+        },
+        "current_step": "index_papers",
+    }
+
+
+async def _extract_math_llm(text: str, state: AgentState) -> list[str]:
+    import json
+    settings = get_settings()
+    prompt = (
+        "Extract all mathematical formulas, equations, and key notations from this paper text. "
+        "Return a JSON list of strings, each being one formula in LaTeX or clear notation.\n\n"
+        f"TEXT:\n{text[:5000]}\n\n"
+        "Return format: {\"formulas\": [\"formula1\", \"formula2\", ...]}"
+    )
+    try:
+        from app.agents._helpers import llm_call
+        result = await llm_call(
+            settings.llm_model_fast,
+            "You are a math extraction assistant.",
+            prompt,
+            state=state,
+        )
+        data = json.loads(result)
+        return data.get("formulas", [])
+    except Exception:
+        return []
 
 
 PAPERS_SUFFICIENT_THRESHOLD = 10
