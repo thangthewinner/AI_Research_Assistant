@@ -1,0 +1,18 @@
+event: project
+data: {"type": "project_created", "uuid": "895a6450-53c8-475d-8c4a-23927718452b", "name": "hello"}
+
+event: log
+data: {"type": "log", "text": "\u27f3 Starting @ask (mode: ask)..."}
+
+event: log
+data: {"type": "log", "text": "\u27f3 Step: parse_intent"}
+
+event: log
+data: {"type": "log", "text": "\u27f3 Step: load_context"}
+
+event: log
+data: {"type": "log", "text": "\u2713 ask success"}
+
+event: result
+data: {"type": "result", "text": "Hello! How can I assist you today?"}
+
