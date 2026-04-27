@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+from pathlib import Path
 
 from app.agents._helpers import (
     llm_call,
@@ -84,7 +86,7 @@ async def _parallel_search(state: AgentState) -> AgentState:
     async def _fetch(q: str) -> tuple[list[dict], list[dict]]:
         search_result = await search_with_fallback(q, limit=20)
         gh = await search_repos(q, 5)
-        return search_result.papers, gh
+        return search_result["papers"], gh
 
     results = await asyncio.gather(*[_fetch(q) for q in queries[:5]])
     for papers, gh in results:
