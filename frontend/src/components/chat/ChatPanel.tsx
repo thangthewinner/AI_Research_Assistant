@@ -84,6 +84,7 @@ export function ChatPanel({ activeProject, onSelectProject, onProjectCreated, on
   const editorRef = useRef<HTMLDivElement>(null);
   const mentionRangeRef = useRef<Range | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const loadHistory = useCallback(async () => {
     if (!activeProject) {
@@ -106,6 +107,13 @@ export function ChatPanel({ activeProject, onSelectProject, onProjectCreated, on
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
+
+  // Auto-scroll to bottom when messages change
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages]);
 
   useEffect(() => {
     return () => {
@@ -451,6 +459,7 @@ export function ChatPanel({ activeProject, onSelectProject, onProjectCreated, on
               Agent is thinking…
             </div>
           )}
+          <div ref={scrollRef} />
         </div>
       </ScrollArea>
 

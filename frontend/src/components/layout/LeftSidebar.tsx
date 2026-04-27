@@ -95,9 +95,11 @@ export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSid
       <div className="flex items-center justify-between">
         <h2 className="font-semibold text-lg">Sessions</h2>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger className="inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 bg-primary text-primary-foreground [a]:hover:bg-primary/80 h-7 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] gap-1">
-            <Plus className="w-4 h-4" />
-            New
+          <DialogTrigger asChild>
+            <Button variant="default" size="sm" className="h-7 gap-1">
+              <Plus className="w-4 h-4" />
+              New
+            </Button>
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
