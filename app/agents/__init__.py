@@ -35,4 +35,5 @@ from app.agents import (  # noqa: F401, E402
     reproduce_paper,
     paper_writing,
     paper_reader,
+    code_mapper,
 )
