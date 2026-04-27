@@ -11,7 +11,7 @@ from app.agents._helpers import (
     strip_code_fences,
     workspace_root,
 )
-from app.agents.base import case_not_resolved, case_resolved
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
 from app.core.config import get_settings
@@ -384,17 +384,27 @@ async def run(state: AgentState) -> AgentState:
         state = await _synthesize(state)
         state = await _write_files(state)
 
-        return case_resolved(
-            state,
-            f"Survey complete: {len(papers)} papers found and indexed.",
-            [
+        result = AgentResult(
+            agent_name="deep_survey",
+            status="success",
+            output={
+                "summary": f"Survey complete: {len(papers)} papers found and indexed.",
+            },
+            files=[
                 "search_results/papers.json",
                 "search_results/survey_summary.md",
                 "search_results/githubs.json",
             ],
-        )
+        ).model_dump()
+        return {**state, "result": result}
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Deep survey failed: {exc}")
+        result = AgentResult(
+            agent_name="deep_survey",
+            status="failed",
+            output={},
+            error=f"Deep survey failed: {exc}",
+        ).model_dump()
+        return {**state, "result": result}
 
 
 # Intentional: register at import time so orchestrator registry can dispatch.
