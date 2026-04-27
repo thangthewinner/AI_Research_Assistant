@@ -51,7 +51,7 @@ async def test_data_analysis_success(monkeypatch):
     monkeypatch.setattr("app.agents.data_analysis._write_report", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "success"
+    assert out["result"]["status"] == "success"
 
 
 @pytest.mark.asyncio
@@ -60,13 +60,13 @@ async def test_data_analysis_early_fail_returns_state(monkeypatch):
         return {
             **s,
             "result": {
-                "type": "failed",
-                "summary": "",
-                "output_files": [],
-                "failure_reason": "bad path",
+                "status": "failed",
+                "output": {},
+                "files": [],
+                "error": "bad path",
             },
         }
 
     monkeypatch.setattr("app.agents.data_analysis._read_dataset", _read_fail)
     out = await run(_base_state())
-    assert out["result"]["type"] == "failed"
+    assert out["result"]["status"] == "failed"

@@ -11,10 +11,10 @@ class TokenUsage(TypedDict):
 
 
 class AgentResult(TypedDict):
-    type: Literal["success", "partial", "failed"]
-    summary: str
-    output_files: list[str]
-    failure_reason: str | None
+    status: Literal["success", "partial", "failed"]
+    output: dict
+    files: list[str]
+    error: str | None
     token_usage: list[TokenUsage] | None  # aggregate cost breakdown
 
 

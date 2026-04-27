@@ -12,8 +12,8 @@ from app.agents.state import AgentState
 def test_case_resolved_sets_result():
     state: AgentState = {"retry_count": 0}
     result = case_resolved(state, "done", ["file1.txt"])
-    assert result["result"]["type"] == "success"
-    assert result["result"]["summary"] == "done"
+    assert result["result"]["status"] == "success"
+    assert result["result"]["output"]["summary"] == "done"
 
 
 def test_case_resolved_preserves_state():
@@ -26,15 +26,15 @@ def test_case_resolved_preserves_state():
 def test_case_partial_sets_reason():
     state = {}
     result = case_partial(state, "partial done", "missing data", ["file1.txt"])
-    assert result["result"]["type"] == "partial"
-    assert result["result"]["failure_reason"] == "missing data"
+    assert result["result"]["status"] == "partial"
+    assert result["result"]["error"] == "missing data"
 
 
 def test_case_not_resolved_empty_files():
     state = {}
     result = case_not_resolved(state, "failed reason")
-    assert result["result"]["type"] == "failed"
-    assert result["result"]["output_files"] == []
+    assert result["result"]["status"] == "failed"
+    assert result["result"]["files"] == []
 
 
 def test_route_none_result():
@@ -45,10 +45,10 @@ def test_route_none_result():
 def test_route_success():
     state = {
         "result": {
-            "type": "success",
-            "summary": "",
-            "output_files": [],
-            "failure_reason": None,
+            "status": "success",
+            "output": {},
+            "files": [],
+            "error": None,
         }
     }
     assert route_termination(state) == "done"
@@ -57,10 +57,10 @@ def test_route_success():
 def test_route_partial():
     state = {
         "result": {
-            "type": "partial",
-            "summary": "",
-            "output_files": [],
-            "failure_reason": "",
+            "status": "partial",
+            "output": {},
+            "files": [],
+            "error": "",
         }
     }
     assert route_termination(state) == "done"
@@ -69,10 +69,10 @@ def test_route_partial():
 def test_route_failed_with_retries():
     state = {
         "result": {
-            "type": "failed",
-            "summary": "",
-            "output_files": [],
-            "failure_reason": "",
+            "status": "failed",
+            "output": {},
+            "files": [],
+            "error": "",
         },
         "retry_count": 1,
     }
@@ -82,10 +82,10 @@ def test_route_failed_with_retries():
 def test_route_failed_exhausted():
     state = {
         "result": {
-            "type": "failed",
-            "summary": "",
-            "output_files": [],
-            "failure_reason": "",
+            "status": "failed",
+            "output": {},
+            "files": [],
+            "error": "",
         },
         "retry_count": 3,
     }

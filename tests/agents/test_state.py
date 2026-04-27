@@ -26,18 +26,18 @@ def test_agent_state_creation():
 def test_agent_result_types():
     """type only accepts success/partial/failed."""
     result: AgentResult = {
-        "type": "success",
-        "summary": "done",
-        "output_files": [],
-        "failure_reason": None,
+        "status": "success",
+        "output": {"summary": "done"},
+        "files": [],
+        "error": None,
     }
-    assert result["type"] == "success"
+    assert result["status"] == "success"
 
-    result["type"] = "partial"
-    assert result["type"] == "partial"
+    result["status"] = "partial"
+    assert result["status"] == "partial"
 
-    result["type"] = "failed"
-    assert result["type"] == "failed"
+    result["status"] = "failed"
+    assert result["status"] == "failed"
 
 
 def test_agent_state_minimal():

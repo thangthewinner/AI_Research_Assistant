@@ -54,7 +54,7 @@ async def test_auto_experiment_success(monkeypatch):
     monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "success"
+    assert out["result"]["status"] == "success"
 
 
 @pytest.mark.asyncio
@@ -92,4 +92,4 @@ async def test_auto_experiment_partial(monkeypatch):
     monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "partial"
+    assert out["result"]["status"] == "partial"

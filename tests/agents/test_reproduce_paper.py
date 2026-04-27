@@ -63,7 +63,7 @@ async def test_reproduce_paper_success(monkeypatch):
     monkeypatch.setattr("app.agents.reproduce_paper._write_files", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "success"
+    assert out["result"]["status"] == "success"
 
 
 @pytest.mark.asyncio
@@ -111,4 +111,4 @@ async def test_reproduce_paper_partial(monkeypatch):
     monkeypatch.setattr("app.agents.reproduce_paper._write_files", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "partial"
+    assert out["result"]["status"] == "partial"

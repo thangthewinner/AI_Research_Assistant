@@ -56,10 +56,10 @@ async def test_run_agent_success(test_db, project_uuid, clean_registry):
         return {
             **state,
             "result": {
-                "type": "success",
-                "summary": "done",
-                "output_files": ["deliverables/out.txt"],
-                "failure_reason": None,
+                "status": "success",
+                "output": {"summary": "done"},
+                "files": ["deliverables/out.txt"],
+                "error": None,
             },
         }
 
@@ -100,10 +100,10 @@ async def test_run_agent_partial_no_gate(test_db, project_uuid, clean_registry):
         return {
             **state,
             "result": {
-                "type": "partial",
-                "summary": "partial",
-                "output_files": [],
-                "failure_reason": "missing data",
+                "status": "partial",
+                "output": {"summary": "partial"},
+                "files": [],
+                "error": "missing data",
             },
         }
 
@@ -146,19 +146,19 @@ async def test_run_agent_retry_then_success(test_db, project_uuid, clean_registr
             return {
                 **state,
                 "result": {
-                    "type": "failed",
-                    "summary": "",
-                    "output_files": [],
-                    "failure_reason": "transient",
+                "status": "failed",
+                "output": {},
+                "files": [],
+                "error": "transient",
                 },
             }
         return {
             **state,
             "result": {
-                "type": "success",
-                "summary": "done after retries",
-                "output_files": [],
-                "failure_reason": None,
+                "status": "success",
+                "output": {"summary": "done after retries"},
+                "files": [],
+                "error": None,
             },
         }
 
@@ -191,10 +191,10 @@ async def test_run_agent_exhausted_fail(test_db, project_uuid, clean_registry):
         return {
             **state,
             "result": {
-                "type": "failed",
-                "summary": "",
-                "output_files": [],
-                "failure_reason": "fatal",
+                "status": "failed",
+                "output": {},
+                "files": [],
+                "error": "fatal",
             },
         }
 

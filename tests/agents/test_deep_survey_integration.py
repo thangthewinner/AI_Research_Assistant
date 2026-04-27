@@ -271,8 +271,8 @@ async def test_deep_survey_full_pipeline(tmp_path, tmp_chromadb, http_mocks, mon
     result_state = await run(state)
 
     assert result_state["result"] is not None
-    assert result_state["result"]["type"] == "success", result_state["result"].get("failure_reason", "")
-    assert "Survey complete" in result_state["result"]["summary"]
+    assert result_state["result"]["status"] == "success", result_state["result"].get("error", "")
+    assert "Survey complete" in result_state["result"]["output"]["summary"]
 
     deduped = result_state["context_variables"].get("deduped_papers", [])
     assert len(deduped) == 4, f"Expected 4 deduped papers, got {len(deduped)}"

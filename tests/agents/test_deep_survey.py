@@ -64,6 +64,6 @@ async def test_deep_survey_success_flow(monkeypatch):
     monkeypatch.setattr("app.agents.deep_survey._write_files", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "success"
-    assert "Survey complete" in out["result"]["summary"]
-    assert len(out["result"]["output_files"]) == 3
+    assert out["result"]["status"] == "success"
+    assert "Survey complete" in out["result"]["output"]["summary"]
+    assert len(out["result"]["files"]) == 3

@@ -93,7 +93,7 @@ def check_result(state: AgentState) -> str:
     result = state.get("result")
     if result is None:
         return "dispatch"
-    if result["type"] in ("success", "partial"):
+    if result["status"] in ("success", "partial"):
         return "save_run"
     return "increment_retry" if state.get("retry_count", 0) < 3 else "save_error"
 
@@ -107,9 +107,9 @@ def save_run(state: AgentState) -> AgentState:
         db.execute(
             "UPDATE agent_runs SET status=?, result_type=?, output_files=?, finished_at=datetime('now') WHERE uuid=?",
             (
-                "completed" if result["type"] == "success" else "partial",
-                result["type"],
-                ",".join(result.get("output_files", [])),
+                "completed" if result["status"] == "success" else "partial",
+                result["status"],
+                ",".join(result.get("files", [])),
                 agent_run_uuid,
             ),
         )
@@ -128,7 +128,7 @@ def save_error(state: AgentState) -> AgentState:
     if result:
         db.execute(
             "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
-            (result.get("failure_reason", "Unknown failure"), agent_run_uuid),
+            (result.get("error", "Unknown failure"), agent_run_uuid),
         )
     db.execute(
         "UPDATE projects SET status='idle' WHERE uuid=?", (state["project_uuid"],)
@@ -277,7 +277,7 @@ async def run_agent(
         route = check_result(state)
         if route == "save_run":
             state = save_run(state)
-            if state["result"] and state["result"]["type"] == "success":
+            if state["result"] and state["result"]["status"] == "success":
                 state = check_hitl_gate(state)
             break
         if route == "increment_retry":
@@ -292,19 +292,19 @@ async def run_agent(
     if final:
         status_icon = (
             "✓"
-            if final["type"] == "success"
-            else ("⚠" if final["type"] == "partial" else "✗")
+            if final["status"] == "success"
+            else ("⚠" if final["status"] == "partial" else "✗")
         )
-        yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['type']}"})
-        yield json.dumps({"type": "result", "text": final["summary"]})
+        yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['status']}"})
+        yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
 
         # Extract lesson from partial/failed runs
-        if final["type"] in ("partial", "failed") and state.get("workspace_path"):
+        if final["status"] in ("partial", "failed") and state.get("workspace_path"):
             store = LessonStore(state["workspace_path"])
             store.add(Lesson(
                 agent_name=state["agent_name"],
-                error_type=final["type"],
-                error_summary=(final.get("failure_reason") or final["summary"])[:500],
+                error_type=final["status"],
+                error_summary=(final.get("error") or final["output"].get("summary", ""))[:500],
                 context=state.get("task_input", "")[:300],
                 timestamp=datetime.now(timezone.utc).isoformat(),
             ))
@@ -472,7 +472,7 @@ async def run_pipeline(
             route = check_result(state)
             if route == "save_run":
                 state = save_run(state)
-                if state["result"] and state["result"]["type"] == "success":
+                if state["result"] and state["result"]["status"] == "success":
                     state = check_hitl_gate(state)
                 break
             if route == "increment_retry":
@@ -486,21 +486,21 @@ async def run_pipeline(
         final = state.get("result")
         if final:
             status_icon = (
-                "✓" if final["type"] == "success"
-                else ("⚠" if final["type"] == "partial" else "✗")
+                "✓" if final["status"] == "success"
+                else ("⚠" if final["status"] == "partial" else "✗")
             )
-            yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['type']}"})
-            yield json.dumps({"type": "result", "text": final["summary"]})
+            yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['status']}"})
+            yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
 
         # Carry context to next agent
         shared_context.update(state.get("context_variables", {}))
         shared_token_log.extend(state.get("token_log", []))
 
-        agent_status = final["type"] if final else "failed"
+        agent_status = final["status"] if final else "failed"
         pipeline_results.append({
             "agent": agent_name,
             "status": agent_status,
-            "summary": final.get("summary", "") if final else "",
+            "summary": final.get("output", {}).get("summary", "") if final else "",
         })
 
         if agent_status == "failed" and stop_on_failure:

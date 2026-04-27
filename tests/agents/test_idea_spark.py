@@ -64,5 +64,5 @@ async def test_idea_spark_success_flow(monkeypatch):
     monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "success"
-    assert "Generated" in out["result"]["summary"]
+    assert out["result"]["status"] == "success"
+    assert "Generated" in out["result"]["output"]["summary"]

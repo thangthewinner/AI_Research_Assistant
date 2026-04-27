@@ -48,5 +48,5 @@ async def test_method_design_success_flow(monkeypatch):
     monkeypatch.setattr("app.agents.method_design._write_files", _write)
 
     out = await run(_base_state())
-    assert out["result"]["type"] == "success"
-    assert "Method design complete" in out["result"]["summary"]
+    assert out["result"]["status"] == "success"
+    assert "Method design complete" in out["result"]["output"]["summary"]
