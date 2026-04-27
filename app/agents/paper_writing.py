@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 
 from app.agents._helpers import (
@@ -47,6 +48,11 @@ async def _write_section_node(
             f"Prompt '{section_name}' missing placeholder {exc}. "
             f"Update caller kwargs or paper_writing.yaml."
         ) from exc
+
+    venue_style = state.get("context_variables", {}).get("venue_style", "")
+    if venue_style:
+        p["system"] = f"{venue_style}\n\n{p['system']}"
+
     content = await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
 
     latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
@@ -177,18 +183,109 @@ async def _compile_pdf(state: AgentState) -> AgentState:
     }
 
 
+_VALID_VENUES = frozenset({"neurips", "iclr", "pami", "arxiv"})
+
+
+async def _select_venue(state: AgentState) -> AgentState:
+    cv = state["context_variables"]
+    venue = cv.get("venue", "")
+    if not venue:
+        task_input = state.get("task_input", "").lower()
+        for v in _VALID_VENUES:
+            if v in task_input:
+                venue = v
+                break
+        if not venue:
+            venue = "arxiv"
+
+    if venue not in _VALID_VENUES:
+        venue = "arxiv"
+
+    try:
+        style = load_prompt("paper_writing", f"venue_style_{venue}")
+        venue_style = style.get("system", "")
+    except KeyError:
+        venue_style = ""
+
+    return {
+        **state,
+        "context_variables": {**cv, "venue": venue, "venue_style": venue_style},
+        "current_step": "select_venue",
+    }
+
+
+async def _verify_citations(state: AgentState) -> AgentState:
+    from app.tools.citation.validate_citations import validate_citations
+
+    cv = state["context_variables"]
+    papers = cv.get("papers", [])
+
+    report = {"verified_count": 0, "unverified_count": 0, "citations": []}
+    if papers:
+        try:
+            latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
+            os.makedirs(latex_dir, exist_ok=True)
+            from app.tools.latex_tool import generate_bib
+
+            generate_bib(papers, latex_dir)
+            bib_path = os.path.join(latex_dir, "references.bib")
+            report = await validate_citations(bib_path)
+        except Exception:
+            pass
+
+    return {
+        **state,
+        "context_variables": {**cv, "citation_report": report},
+        "current_step": "verify_citations",
+    }
+
+
+async def _apply_venue_format(state: AgentState) -> AgentState:
+    cv = state["context_variables"]
+    venue = cv.get("venue", "arxiv")
+
+    if venue == "arxiv":
+        return {**state, "current_step": "apply_venue_format"}
+
+    latex_dir = os.path.join(state["workspace_path"], "writing_space", "latex")
+    main_tex = os.path.join(latex_dir, "main.tex")
+
+    if not os.path.isfile(main_tex):
+        return {**state, "current_step": "apply_venue_format"}
+
+    try:
+        venue_config = load_prompt("paper_writing", f"venue_style_{venue}")
+        preamble = venue_config.get("user_template", "")
+    except KeyError:
+        preamble = ""
+
+    if preamble:
+        with open(main_tex) as f:
+            content = f.read()
+        content = re.sub(
+            r"\\documentclass\{.*?\}.*?(?=\\begin\{document\})",
+            preamble.strip(),
+            content,
+            flags=re.DOTALL,
+        )
+        with open(main_tex, "w") as f:
+            f.write(content)
+
+    return {**state, "current_step": "apply_venue_format"}
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
 
 async def run(state: AgentState) -> AgentState:  # noqa: C901
-    """Paper Writing agent — writes all LaTeX sections sequentially then compiles PDF."""
     try:
         state = await _load_inputs(state)
+        state = await _select_venue(state)
+        state = await _verify_citations(state)
         cv = state["context_variables"]
 
-        # ── Section writing (in SDD-mandated order) ────────────────────────
         state = await _write_section_node(
             state,
             "methodology",
@@ -239,6 +336,7 @@ async def run(state: AgentState) -> AgentState:  # noqa: C901
         )
 
         state = await _assemble_latex(state)
+        state = await _apply_venue_format(state)
         state = await _compile_pdf(state)
 
         cv = state["context_variables"]

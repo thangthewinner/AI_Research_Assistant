@@ -9,6 +9,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.agents.orchestrator import PipelineStep, run_agent, run_pipeline
 from app.core.config import get_settings
+from app.core.database import get_db
 from app.ui.state_helpers import create_project, persist_message
 
 router = APIRouter()
@@ -21,6 +22,19 @@ def _derive_project_name(msg: str) -> str:
     return " ".join(words[:5]) + "..."
 
 
+def _load_chat_history(project_uuid: str, agent_name: str) -> list[dict]:
+    db = get_db()
+    rows = db.execute(
+        "SELECT role, content FROM messages WHERE project_uuid=? AND agent_name=? ORDER BY rowid",
+        (project_uuid, agent_name),
+    ).fetchall()
+    db.close()
+    return [{"role": r["role"], "content": r["content"]} for r in rows]
+
+
+_FORWARD_EVENTS = frozenset({"log", "step_start", "step_complete", "step_error", "cost"})
+
+
 class ChatPayload(BaseModel):
     agent_key: str
     message: str
@@ -30,7 +44,6 @@ class ChatPayload(BaseModel):
 
 @router.post("/chat")
 async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
-    """Stream agent execution via Server-Sent Events."""
     settings = get_settings()
     agent_name = payload.agent_key.lstrip("@").replace("-", "_")
     if not agent_name:
@@ -45,6 +58,8 @@ async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
         pid, _ = create_project(name, "")
         project_uuid = pid
 
+    chat_history = _load_chat_history(project_uuid, agent_name)
+
     async def event_generator():
         try:
             persist_message(project_uuid, agent_name, message, "user")
@@ -58,11 +73,14 @@ async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
                 ),
             }
         try:
-            async for raw_chunk in run_agent(agent_name, message, project_uuid, workspace_root, mode):
+            async for raw_chunk in run_agent(
+                agent_name, message, project_uuid, workspace_root, mode,
+                extra_context={"chat_history": chat_history},
+            ):
                 parsed = json.loads(raw_chunk)
                 evt_type = parsed.get("type", "result")
-                if evt_type == "log":
-                    yield {"event": "log", "data": raw_chunk}
+                if evt_type in _FORWARD_EVENTS:
+                    yield {"event": evt_type, "data": raw_chunk}
                 elif evt_type == "result":
                     yield {"event": "result", "data": raw_chunk}
                     result_text = parsed.get("text", "")

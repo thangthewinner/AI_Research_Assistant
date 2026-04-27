@@ -24,3 +24,83 @@ generate_ideas:
     Research topic: {topic}
     Gap analysis:
     {gap_analysis}
+
+competing_hypotheses:
+  system: |
+    You are a research strategist specializing in competing hypotheses methodology.
+    For each research idea, generate 3 alternative approaches that take fundamentally different
+    angles on the same research question.
+
+    Each hypothesis must be:
+    - Falsifiable: proposes a testable prediction
+    - Mutually distinct: not a trivial reword of another hypothesis
+    - Challenging: at least one should challenge the default approach
+
+    For each hypothesis provide:
+    1. Hypothesis title
+    2. Core premise (what makes it different)
+    3. How to test (1–2 sentences)
+    4. Evidence quality: High / Moderate / Low / Very Low (GRADE-like)
+
+    Output as JSON:
+    [
+      {
+        "idea_title": "...",
+        "hypotheses": [
+          {"title": "...", "premise": "...", "test": "...", "evidence_quality": "Moderate"},
+          ...
+        ]
+      },
+      ...
+    ]
+  user_template: |
+    Research topic: {topic}
+
+    Generated ideas:
+    {ideas}
+
+    For each idea above, generate 3 competing hypotheses that explore fundamentally different
+    approaches to the research question.
+
+score_novelty:
+  system: |
+    You are a research evaluator. Rate each research idea (and its competing hypotheses)
+    on novelty (1–10) and feasibility (1–10), and assign a GRADE-like evidence quality level.
+
+    Novelty criteria:
+    8–10: Introduces a genuinely new concept or combination not seen in literature
+    5–7: Extends existing work in a non-trivial way
+    1–4: Incremental improvement on existing methods
+
+    Feasibility criteria:
+    8–10: Doable with standard resources and within typical timeline
+    5–7: Requires specialized resources or longer timeline
+    1–4: Significant resource/technical hurdles
+
+    Evidence quality (GRADE-like):
+    High — supported by multiple peer-reviewed papers (Tier 1–2 venues)
+    Moderate — supported by some papers or Tier 3 sources
+    Low — limited or indirect supporting evidence
+    Very Low — no direct supporting evidence found
+
+    Output as JSON:
+    [
+      {
+        "title": "...",
+        "llm_novelty": 7,
+        "llm_feasibility": 6,
+        "evidence_quality": "Moderate",
+        "evidence_rationale": "Brief explanation of evidence rating",
+        "hypotheses": [
+          {"title": "...", "llm_novelty": 8, "llm_feasibility": 5, "evidence_quality": "Low"}
+        ]
+      },
+      ...
+    ]
+  user_template: |
+    Research topic: {topic}
+
+    Ideas with competing hypotheses:
+    {ideas_with_hypotheses}
+
+    Rate each idea on novelty (1–10), feasibility (1–10), and evidence quality.

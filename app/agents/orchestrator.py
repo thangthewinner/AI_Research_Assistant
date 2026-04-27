@@ -14,6 +14,7 @@ from app.core.workspace import create_workspace
 from app.core.hardware import get_hardware_info
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.middleware.chain import MiddlewareChain
 
 RESEARCH_AGENT_NAMES = {
     "deep_survey",
@@ -190,10 +191,21 @@ async def run_agent(
     project_uuid: str,
     workspace_root: str = "./workspaces",
     mode: str = "execute",
+    middleware_chain: MiddlewareChain | None = None,
+    extra_context: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """Main entry point called by the UI."""
+    TOTAL_STEPS = 4
+
     if mode not in VALID_MODES:
         log_event(project_uuid, agent_name=agent_name, step="validate_mode", event_type="step_failed", status="failed", error=f"Invalid mode: {mode}", workspace_root=workspace_root)
+        yield json.dumps({
+            "type": "step_error",
+            "step_name": "validate",
+            "step_number": 1,
+            "total_steps": TOTAL_STEPS,
+            "error": f"Invalid mode: {mode}",
+        })
         yield json.dumps({"type": "result", "text": f"✗ Invalid mode '{mode}'. Must be one of: {', '.join(sorted(VALID_MODES))}"})
         return
 
@@ -204,7 +216,6 @@ async def run_agent(
         "INSERT INTO agent_runs (uuid, project_uuid, agent_name, status, input_payload) VALUES (?,?,?,?,?)",
         (run_uuid, project_uuid, agent_name, "running", task_input),
     )
-    # Mark project as actively running
     db.execute("UPDATE projects SET status='running' WHERE uuid=?", (project_uuid,))
     db.commit()
 
@@ -219,35 +230,128 @@ async def run_agent(
         "context_variables": {
             "agent_run_uuid": run_uuid,
             "workspace_root": workspace_root,
+            **(extra_context or {}),
         },
         "current_step": "",
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
-        "mode": mode,  # type: ignore[typeddict-item]
+        "mode": mode,
         "token_log": [],
     }
 
     log_event(project_uuid, agent_name=agent_name, step="start", event_type="agent_start", status="running", workspace_root=workspace_root)
-    yield json.dumps({"type": "log", "text": f"⟳ Starting @{agent_name} (mode: {mode})..."})
+    yield json.dumps({
+        "type": "log",
+        "text": f"⟳ Starting @{agent_name} (mode: {mode})...",
+        "step_number": 0,
+        "total_steps": TOTAL_STEPS,
+    })
 
+    yield json.dumps({
+        "type": "step_start",
+        "step_name": "parse_intent",
+        "step_number": 1,
+        "total_steps": TOTAL_STEPS,
+    })
     try:
         state = parse_intent(state)
         log_event(project_uuid, agent_name=agent_name, step="parse_intent", event_type="step_complete", status="success", workspace_root=workspace_root)
-        yield json.dumps({"type": "log", "text": "⟳ Step: parse_intent"})
-
-        state = load_context(state)
-        log_event(project_uuid, agent_name=agent_name, step="load_context", event_type="step_complete", status="success", workspace_root=workspace_root)
-        yield json.dumps({"type": "log", "text": "⟳ Step: load_context"})
+        yield json.dumps({
+            "type": "step_complete",
+            "step_name": "parse_intent",
+            "step_number": 1,
+            "total_steps": TOTAL_STEPS,
+        })
+        yield json.dumps({
+            "type": "log",
+            "text": "⟳ Step: parse_intent",
+            "step_number": 1,
+            "total_steps": TOTAL_STEPS,
+        })
     except Exception as exc:
-        log_event(project_uuid, agent_name=agent_name, step="setup", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
-        yield json.dumps({"type": "log", "text": f"✗ Setup failed: {exc}"})
+        log_event(project_uuid, agent_name=agent_name, step="parse_intent", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
+        yield json.dumps({
+            "type": "step_error",
+            "step_name": "parse_intent",
+            "step_number": 1,
+            "total_steps": TOTAL_STEPS,
+            "error": str(exc),
+        })
+        yield json.dumps({
+            "type": "log",
+            "text": f"✗ Setup failed: {exc}",
+            "step_number": 1,
+            "total_steps": TOTAL_STEPS,
+        })
         db.execute(
             "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
             (str(exc), run_uuid),
         )
         db.commit()
+        yield json.dumps({
+            "type": "step_complete",
+            "step_name": "complete",
+            "step_number": 4,
+            "total_steps": TOTAL_STEPS,
+        })
         return
+
+    yield json.dumps({
+        "type": "step_start",
+        "step_name": "load_context",
+        "step_number": 2,
+        "total_steps": TOTAL_STEPS,
+    })
+    try:
+        state = load_context(state)
+        log_event(project_uuid, agent_name=agent_name, step="load_context", event_type="step_complete", status="success", workspace_root=workspace_root)
+        yield json.dumps({
+            "type": "step_complete",
+            "step_name": "load_context",
+            "step_number": 2,
+            "total_steps": TOTAL_STEPS,
+        })
+        yield json.dumps({
+            "type": "log",
+            "text": "⟳ Step: load_context",
+            "step_number": 2,
+            "total_steps": TOTAL_STEPS,
+        })
+    except Exception as exc:
+        log_event(project_uuid, agent_name=agent_name, step="load_context", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
+        yield json.dumps({
+            "type": "step_error",
+            "step_name": "load_context",
+            "step_number": 2,
+            "total_steps": TOTAL_STEPS,
+            "error": str(exc),
+        })
+        yield json.dumps({
+            "type": "log",
+            "text": f"✗ Setup failed: {exc}",
+            "step_number": 2,
+            "total_steps": TOTAL_STEPS,
+        })
+        db.execute(
+            "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
+            (str(exc), run_uuid),
+        )
+        db.commit()
+        yield json.dumps({
+            "type": "step_complete",
+            "step_name": "complete",
+            "step_number": 4,
+            "total_steps": TOTAL_STEPS,
+        })
+        return
+
+    yield json.dumps({
+        "type": "step_start",
+        "step_name": "dispatch",
+        "step_number": 3,
+        "total_steps": TOTAL_STEPS,
+    })
 
     while True:
         try:
@@ -256,10 +360,18 @@ async def run_agent(
             elif state["mode"] == "plan":
                 state = await get_agent("plan")(state)
             else:
-                state = await dispatch_agent(state)
+                if middleware_chain:
+                    state = await middleware_chain.run(state, dispatch_agent)
+                else:
+                    state = await dispatch_agent(state)
         except KeyError:
             log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="partial", error="Agent not implemented", workspace_root=workspace_root)
-            yield json.dumps({"type": "log", "text": f"⚠ Agent '{state['agent_name']}' not yet implemented. Using stub."})
+            yield json.dumps({
+                "type": "log",
+                "text": f"⚠ Agent '{state['agent_name']}' not yet implemented. Using stub.",
+                "step_number": 3,
+                "total_steps": TOTAL_STEPS,
+            })
             state = {
                 **state,
                 "result": {
@@ -271,7 +383,19 @@ async def run_agent(
             }
         except Exception as exc:
             log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
-            yield json.dumps({"type": "log", "text": f"✗ Agent execution failed: {exc}"})
+            yield json.dumps({
+                "type": "step_error",
+                "step_name": "dispatch",
+                "step_number": 3,
+                "total_steps": TOTAL_STEPS,
+                "error": str(exc),
+            })
+            yield json.dumps({
+                "type": "log",
+                "text": f"✗ Agent execution failed: {exc}",
+                "step_number": 3,
+                "total_steps": TOTAL_STEPS,
+            })
             state = {
                 **state,
                 "result": {
@@ -287,16 +411,41 @@ async def run_agent(
             state = save_run(state)
             if state["result"] and state["result"]["status"] == "success":
                 state = check_hitl_gate(state)
+            yield json.dumps({
+                "type": "step_complete",
+                "step_name": "dispatch",
+                "step_number": 3,
+                "total_steps": TOTAL_STEPS,
+            })
             break
         if route == "increment_retry":
             state = increment_retry(state)
             log_event(project_uuid, agent_name=state["agent_name"], step="retry", event_type="step_retry", status="retrying", workspace_root=workspace_root)
-            yield json.dumps({"type": "log", "text": f"⟳ Step: retry {state['retry_count']}"})
+            yield json.dumps({
+                "type": "log",
+                "text": f"⟳ Step: retry {state['retry_count']}",
+                "step_number": 3,
+                "total_steps": TOTAL_STEPS,
+            })
             continue
 
         log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="failed", error="Retries exhausted", workspace_root=workspace_root)
+        yield json.dumps({
+            "type": "step_error",
+            "step_name": "dispatch",
+            "step_number": 3,
+            "total_steps": TOTAL_STEPS,
+            "error": "Retries exhausted",
+        })
         state = save_error(state)
         break
+
+    yield json.dumps({
+        "type": "step_start",
+        "step_name": "complete",
+        "step_number": 4,
+        "total_steps": TOTAL_STEPS,
+    })
 
     final = state.get("result")
     if final:
@@ -306,10 +455,14 @@ async def run_agent(
             else ("⚠" if final["status"] == "partial" else "✗")
         )
         log_event(project_uuid, agent_name=state["agent_name"], step="complete", event_type="agent_complete", status=final["status"], workspace_root=workspace_root)
-        yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['status']}"})
+        yield json.dumps({
+            "type": "log",
+            "text": f"{status_icon} {state['agent_name']} {final['status']}",
+            "step_number": 4,
+            "total_steps": TOTAL_STEPS,
+        })
         yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
 
-        # Extract lesson from partial/failed runs
         if final["status"] in ("partial", "failed") and state.get("workspace_path"):
             store = LessonStore(state["workspace_path"])
             store.add(Lesson(
@@ -336,6 +489,13 @@ async def run_agent(
             },
         })
 
+    yield json.dumps({
+        "type": "step_complete",
+        "step_name": "complete",
+        "step_number": 4,
+        "total_steps": TOTAL_STEPS,
+    })
+
     return
 
 
@@ -356,31 +516,21 @@ async def run_pipeline(
     steps: list[PipelineStep],
     workspace_root: str = "./workspaces",
     stop_on_failure: bool = True,
+    middleware_chain: MiddlewareChain | None = None,
 ) -> AsyncGenerator[str, None]:
-    """Run a sequence of agents, carrying context_variables between them.
-
-    Each agent gets its own agent_run DB entry. Context (papers, surveys,
-    ideas, etc.) flows from one agent to the next automatically.
-
-    Yields SSE events:
-    - "pipeline": pipeline-level progress (step N of M)
-    - "log": per-agent log messages (forwarded from run_agent)
-    - "result": per-agent results
-    - "cost": aggregated pipeline cost at the end
-    """
     pipeline_uuid = str(uuid_lib.uuid4())
     settings = get_settings()
+    pipeline_total = len(steps)
 
     yield json.dumps({
         "type": "pipeline",
         "data": {
             "pipeline_uuid": pipeline_uuid,
-            "total_steps": len(steps),
+            "total_steps": pipeline_total,
             "status": "started",
         },
     })
 
-    # Shared state that carries across agents
     shared_context: dict = {}
     shared_token_log: list = []
     pipeline_results: list[dict] = []
@@ -390,12 +540,13 @@ async def run_pipeline(
         agent_name = step.agent_name.lstrip("@").replace("-", "_")
         task_input = step.task_input
         mode = step.mode
+        step_num = i + 1
 
         yield json.dumps({
             "type": "pipeline",
             "data": {
-                "step": i + 1,
-                "total_steps": len(steps),
+                "step": step_num,
+                "total_steps": pipeline_total,
                 "agent": agent_name,
                 "status": "running",
             },
@@ -427,17 +578,27 @@ async def run_pipeline(
             "step_outputs": {},
             "result": None,
             "retry_count": 0,
-            "mode": mode,  # type: ignore[typeddict-item]
+            "mode": mode,
             "token_log": [],
         }
 
-        yield json.dumps({"type": "log", "text": f"⟳ Pipeline [{i+1}/{len(steps)}] @{agent_name}..."})
+        yield json.dumps({
+            "type": "log",
+            "text": f"⟳ Pipeline [{step_num}/{pipeline_total}] @{agent_name}...",
+            "step_number": step_num,
+            "total_steps": pipeline_total,
+        })
 
         try:
             state = parse_intent(state)
             state = load_context(state)
         except Exception as exc:
-            yield json.dumps({"type": "log", "text": f"✗ Setup failed: {exc}"})
+            yield json.dumps({
+                "type": "log",
+                "text": f"✗ Setup failed: {exc}",
+                "step_number": step_num,
+                "total_steps": pipeline_total,
+            })
             db.execute(
                 "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
                 (str(exc), run_uuid),
@@ -456,9 +617,17 @@ async def run_pipeline(
                 elif state["mode"] == "plan":
                     state = await get_agent("plan")(state)
                 else:
-                    state = await dispatch_agent(state)
+                    if middleware_chain:
+                        state = await middleware_chain.run(state, dispatch_agent)
+                    else:
+                        state = await dispatch_agent(state)
             except KeyError:
-                yield json.dumps({"type": "log", "text": f"⚠ Agent '{state['agent_name']}' not yet implemented."})
+                yield json.dumps({
+                    "type": "log",
+                    "text": f"⚠ Agent '{state['agent_name']}' not yet implemented.",
+                    "step_number": step_num,
+                    "total_steps": pipeline_total,
+                })
                 state = {
                     **state,
                     "result": {
@@ -469,7 +638,12 @@ async def run_pipeline(
                     },
                 }
             except Exception as exc:
-                yield json.dumps({"type": "log", "text": f"✗ Agent execution failed: {exc}"})
+                yield json.dumps({
+                    "type": "log",
+                    "text": f"✗ Agent execution failed: {exc}",
+                    "step_number": step_num,
+                    "total_steps": pipeline_total,
+                })
                 state = {
                     **state,
                     "result": {
@@ -488,7 +662,12 @@ async def run_pipeline(
                 break
             if route == "increment_retry":
                 state = increment_retry(state)
-                yield json.dumps({"type": "log", "text": f"⟳ Step: retry {state['retry_count']}"})
+                yield json.dumps({
+                    "type": "log",
+                    "text": f"⟳ Step: retry {state['retry_count']}",
+                    "step_number": step_num,
+                    "total_steps": pipeline_total,
+                })
                 continue
 
             state = save_error(state)
@@ -500,10 +679,14 @@ async def run_pipeline(
                 "✓" if final["status"] == "success"
                 else ("⚠" if final["status"] == "partial" else "✗")
             )
-            yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['status']}"})
+            yield json.dumps({
+                "type": "log",
+                "text": f"{status_icon} {state['agent_name']} {final['status']}",
+                "step_number": step_num,
+                "total_steps": pipeline_total,
+            })
             yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
 
-        # Carry context to next agent
         shared_context.update(state.get("context_variables", {}))
         shared_token_log.extend(state.get("token_log", []))
 
@@ -518,7 +701,6 @@ async def run_pipeline(
             pipeline_failed = True
             break
 
-    # Pipeline summary
     success_count = sum(1 for r in pipeline_results if r["status"] == "success")
     total = len(pipeline_results)
     yield json.dumps({
@@ -532,7 +714,6 @@ async def run_pipeline(
         },
     })
 
-    # Aggregated cost
     if shared_token_log:
         total_prompt = sum(e["prompt_tokens"] for e in shared_token_log)
         total_completion = sum(e["completion_tokens"] for e in shared_token_log)

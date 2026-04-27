@@ -202,18 +202,80 @@ async def _extract_math_llm(text: str, state: AgentState) -> list[str]:
 PAPERS_SUFFICIENT_THRESHOLD = 10
 
 
-async def _synthesize(state: AgentState) -> AgentState:
-    settings = get_settings()
+def _filter_papers_by_concept(papers: list[dict], concept: str) -> list[dict]:
+    concept_lower = concept.lower()
+    concept_words = set(concept_lower.split())
+    if not concept_words:
+        return papers
+    matched = []
+    for p in papers:
+        title = (p.get("title") or "").lower()
+        abstract = (p.get("abstract") or "").lower()
+        if concept_words & set(title.split()) or concept_words & set(abstract.split()):
+            matched.append(p)
+    return matched if matched else papers
 
+
+async def _atomic_breakdown(state: AgentState) -> AgentState:
+    settings = get_settings()
+    prompt = load_prompt("deep_survey", "atomic_breakdown")
+    p = format_prompt(prompt, topic=state["project_topic"], keywords=state["task_input"])
+    raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+    raw = strip_code_fences(raw)
+    concepts = _parse_json_block(raw, "atomic_concepts")
+    if not concepts:
+        concepts = [state["project_topic"]]
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "atomic_concepts": concepts[:5],
+        },
+        "current_step": "atomic_breakdown",
+    }
+
+
+async def _synthesize(state: AgentState) -> AgentState:
+    from app.agents import code_mapper, paper_reader
+
+    settings = get_settings()
+    concepts: list[str] = state["context_variables"].get("atomic_concepts", [state["project_topic"]])
     papers: list[dict] = state["context_variables"].get("deduped_papers", [])
+
+    concept_results = []
+    for concept in concepts[:5]:
+        concept_papers = _filter_papers_by_concept(papers, concept)
+        paper_urls = []
+        for p in concept_papers[:3]:
+            arxiv_id = p.get("arxiv_id")
+            if arxiv_id:
+                paper_urls.append(f"https://arxiv.org/abs/{arxiv_id}")
+        sub_state = {
+            **state,
+            "task_input": "\n".join(paper_urls) if paper_urls else concept,
+        }
+        paper_result = await paper_reader.run(sub_state)
+        code_result = await code_mapper.run(sub_state)
+        paper_notes = paper_result.get("context_variables", {}).get("read_papers", [])
+        code_summary = code_result.get("result", {}).get("output", {}).get("summary", "")
+        concept_results.append({
+            "concept": concept,
+            "paper_notes": paper_notes,
+            "code_summary": code_summary,
+        })
+
     papers_list = "\n".join(
         f"- {p.get('title', '')} ({p.get('year', '')}) — {p.get('abstract', '')[:200]}"
         for p in papers[:30]
     )
+    concept_context = "\n".join(
+        f"Concept: {cr['concept']}\nCode: {cr.get('code_summary', '')}"
+        for cr in concept_results
+    )
 
     if len(papers) >= PAPERS_SUFFICIENT_THRESHOLD:
         prompt = load_prompt("deep_survey", "synthesize")
-        p = format_prompt(prompt, papers_list=papers_list, memory_context="")
+        p = format_prompt(prompt, papers_list=papers_list, memory_context=concept_context)
         survey = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
     else:
         from app.memory.memory_cache import get_paper_memory
@@ -224,9 +286,8 @@ async def _synthesize(state: AgentState) -> AgentState:
             None, pm.query_paper, state["project_topic"], 10
         )
         memory_text = "\n".join(r["doc"][:300] for r in memory_ctx)
-
         prompt = load_prompt("deep_survey", "synthesize")
-        p = format_prompt(prompt, papers_list=papers_list, memory_context=memory_text)
+        p = format_prompt(prompt, papers_list=papers_list, memory_context=f"{concept_context}\n{memory_text}")
         survey = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
 
     return {
@@ -234,6 +295,7 @@ async def _synthesize(state: AgentState) -> AgentState:
         "context_variables": {
             **state["context_variables"],
             "survey_summary": survey,
+            "concept_results": concept_results,
         },
         "current_step": "synthesize",
     }
@@ -318,6 +380,7 @@ async def run(state: AgentState) -> AgentState:
             },
         }
         state = await _verify_citations(state)
+        state = await _atomic_breakdown(state)
         state = await _synthesize(state)
         state = await _write_files(state)
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ast
 import json
+import os
 import re
 
 from app.agents._helpers import llm_call, prune_context, strip_code_fences, workspace_root
@@ -53,6 +55,93 @@ def _parse_llm_review(raw: str | None) -> tuple[bool, str]:
         return True, ""
     issues = [line.lstrip("- ").strip() for line in raw.strip().split("\n")[1:] if line.strip().startswith("-")]
     return False, "\n".join(issues)
+
+
+# ---------------------------------------------------------------------------
+# Pre-execution AST validation
+# ---------------------------------------------------------------------------
+
+
+def _pre_execution_ast_validate(code: str) -> list[str]:
+    errors: list[str] = []
+    try:
+        ast.parse(code)
+    except SyntaxError as e:
+        errors.append(f"SyntaxError: {e.msg} at line {e.lineno}, column {e.offset}")
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Sandbox
+# ---------------------------------------------------------------------------
+
+
+def _setup_sandbox(state: AgentState) -> AgentState:
+    ws_root = workspace_root(state["workspace_path"])
+    sandbox_root = os.path.join(ws_root, "sandbox", state.get("project_uuid", "default"))
+    os.makedirs(sandbox_root, exist_ok=True)
+
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "sandbox_root": sandbox_root,
+        },
+        "current_step": "setup_sandbox",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Reproducibility
+# ---------------------------------------------------------------------------
+
+
+def _compute_reproducibility_score(step_results: list[dict], fix_history: list[dict]) -> dict:
+    total = len(step_results)
+    if total == 0:
+        return {"score": 0.0, "interpretation": "No steps executed", "components": {}}
+
+    success_count = sum(1 for r in step_results if r.get("success"))
+
+    success_component = (success_count / total) * 0.6
+
+    runtime_fixes = len([f for f in fix_history if f.get("fix_type") in ("runtime", "validation")])
+    max_fixes = total * 3
+    fix_component = max(0.0, 1.0 - (runtime_fixes / max(max_fixes, 1))) * 0.1
+
+    deterministic = all("random.seed" in r.get("output", "") or "np.random.seed" in r.get("output", "") for r in step_results if r.get("success"))
+    det_component = 0.1 if deterministic else 0.0
+
+    output_completion = sum(1 for r in step_results if r.get("success") and r.get("output")) / max(total, 1)
+    output_component = min(output_completion, 1.0) * 0.2
+
+    score = round(success_component + fix_component + det_component + output_component, 2)
+    score = min(1.0, max(0.0, score))
+
+    if score >= 0.9:
+        interpretation = "Excellent — fully reproducible"
+    elif score >= 0.7:
+        interpretation = "Good — minor issues"
+    elif score >= 0.5:
+        interpretation = "Fair — significant reproducibility concerns"
+    else:
+        interpretation = "Poor — experiment should be re-run"
+
+    return {
+        "score": score,
+        "interpretation": interpretation,
+        "components": {
+            "success_rate": round(success_count / total, 2),
+            "output_completeness": round(output_completion, 2),
+            "fix_efficiency": round(fix_component / 0.1, 2) if fix_component else 0.0,
+            "determinism": 1.0 if deterministic else 0.0,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 
 async def _llm_validate(code: str, step_name: str, step_desc: str, settings, state: AgentState) -> tuple[bool, str]:
@@ -160,6 +249,14 @@ async def _execute_all_steps(state: AgentState) -> AgentState:
         code = strip_code_fences(
                 await llm_call(settings.llm_model_heavy, p["system"], p["user"], state=state)
             )
+
+        # ── pre-execution AST validation ───────────────────────────────────
+        ast_errors = _pre_execution_ast_validate(code)
+        if ast_errors:
+            step_results.append(
+                {"step": step_name, "output": f"AST_VALIDATION_FAILED: {'; '.join(ast_errors)}", "success": False}
+            )
+            continue
 
         # ── validate → fix loop (max 3) ────────────────────────────────────
         from app.tools.validation.code_validator import validate_code
@@ -337,6 +434,7 @@ async def run(state: AgentState) -> AgentState:
     try:
         state = await _setup_env(state)
         state = await _plan_experiment(state)
+        state = _setup_sandbox(state)
         state = await _execute_all_steps(state)
         state = await _write_results(state)
 
@@ -357,11 +455,14 @@ async def run(state: AgentState) -> AgentState:
             for f in fix_history
         ]
 
+        reproducibility = _compute_reproducibility_score(step_results, fix_history)
+
         experiment_output = {
             "experiment_steps": cv.get("experiment_steps", []),
             "step_results": step_results,
             "success_count": success_count,
             "total_steps": total,
+            "reproducibility_score": reproducibility,
         }
 
         if total == 0:

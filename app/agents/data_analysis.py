@@ -8,6 +8,7 @@ from app.agents._helpers import llm_call, strip_code_fences, workspace_root
 from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
+from app.core.config import get_settings
 
 
 # ---------------------------------------------------------------------------
@@ -36,7 +37,6 @@ def _has_error(output: str) -> bool:
 
 async def _read_dataset(state: AgentState) -> AgentState:
     """Validate dataset path and extract schema preview."""
-    from app.core.config import get_settings
     from app.core.workspace import resolve_safe_path
     from app.tools.execution.uv_executor import uv_run
 
@@ -181,6 +181,66 @@ async def _execute_sections(state: AgentState) -> AgentState:
     }
 
 
+async def _format_apa_results(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    section_outputs: list[dict] = cv.get("section_outputs", [])
+    apa_formatted: list[dict] = []
+
+    for so in section_outputs:
+        if not so.get("success"):
+            apa_formatted.append({"section": so["section"], "apa": "Section failed — no APA results available."})
+            continue
+        prompt = load_prompt("data_analysis", "apa_results")
+        p = format_prompt(
+            prompt,
+            section_name=so["section"],
+            raw_output=so.get("output", "")[:1500],
+        )
+        raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+        apa_formatted.append({"section": so["section"], "apa": (raw or "").strip()})
+
+    return {
+        **state,
+        "context_variables": {
+            **cv,
+            "apa_formatted_results": apa_formatted,
+        },
+        "current_step": "format_apa_results",
+    }
+
+
+async def _generate_apa_figure_caption(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    figures_dir = os.path.join(state["workspace_path"], "figures")
+    figures = [f for f in os.listdir(figures_dir) if f.startswith("eda_")] if os.path.isdir(figures_dir) else []
+    section_outputs: list[dict] = cv.get("section_outputs", [])
+    captions: list[dict] = []
+
+    for i, fig in enumerate(figures):
+        section_name = fig.replace("eda_", "").replace(".png", "").replace("_", " ")
+        section_ctx = next((so["output"][:500] for so in section_outputs if so["section"] == section_name), "")
+        prompt = load_prompt("data_analysis", "apa_figure_caption")
+        p = format_prompt(
+            prompt,
+            figure_name=fig,
+            section_name=section_name,
+            section_output_context=section_ctx,
+        )
+        raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+        captions.append({"figure": fig, "caption": (raw or "").strip()})
+
+    return {
+        **state,
+        "context_variables": {
+            **cv,
+            "apa_figure_captions": captions,
+        },
+        "current_step": "generate_apa_figure_caption",
+    }
+
+
 async def _write_report(state: AgentState) -> AgentState:
     from app.tools.filesystem_tool import write_file
 
@@ -203,10 +263,22 @@ async def _write_report(state: AgentState) -> AgentState:
         lines.append(f"\n## {icon} {so['section']}\n")
         lines.append(f"```\n{so['output'][:800]}\n```\n")
 
+    apa_results = cv.get("apa_formatted_results", [])
+    if apa_results:
+        lines.append("\n## APA-Formatted Results\n")
+        for ar in apa_results:
+            lines.append(f"### {ar['section']}\n")
+            lines.append(f"{ar['apa']}\n")
+
     if figures:
         lines.append("\n## Figures\n")
+        apa_captions = cv.get("apa_figure_captions", [])
+        cap_map = {c["figure"]: c["caption"] for c in apa_captions}
         for fig in figures:
             lines.append(f"![{fig}](../figures/{fig})\n")
+            caption = cap_map.get(fig, "")
+            if caption:
+                lines.append(f"*{caption}*\n")
 
     await write_file(pid, "deliverables/eda_report.md", "\n".join(lines), ws_root)
 
@@ -233,13 +305,15 @@ async def _write_report(state: AgentState) -> AgentState:
 
 
 async def run(state: AgentState) -> AgentState:
-    """Data Analysis agent — EDA with uv executor, saves figures and report."""
+    """Data Analysis agent — EDA with uv executor, saves figures and report with APA formatting."""
     try:
         state = await _read_dataset(state)
         if state.get("result") is not None:
             return state  # early exit from case_not_resolved in _read_dataset
         state = await _plan_analysis(state)
         state = await _execute_sections(state)
+        state = await _format_apa_results(state)
+        state = await _generate_apa_figure_caption(state)
         state = await _write_report(state)
         cv = state["context_variables"]
         success = sum(1 for s in cv.get("section_outputs", []) if s.get("success"))

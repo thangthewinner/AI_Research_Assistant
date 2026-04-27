@@ -14,6 +14,8 @@ generate_eda_code:
     Save all figures as PNG files (e.g. "figures/eda_distributions.png").
     Save stats to JSON (e.g. "deliverables/stats.json").
     Use relative paths only. Output ONLY Python code.
+    Produce numerical results that can be reported in APA format (e.g., t-tests,
+    ANOVAs, correlations, descriptive statistics with M and SD).
   user_template: |
     Section: {section_name}
     Dataset path: {dataset_path}
@@ -31,3 +33,43 @@ llm_review:
 
     Code to review:
     {code}
+
+apa_results:
+  system: |
+    You are a statistical reporting specialist. Format the given raw analysis output
+    into APA-style results. Follow these conventions:
+
+    - t-test:    t(df) = x.xx, p = .xxx, d = x.xx
+    - ANOVA:     F(df1, df2) = x.xx, p = .xxx, η² = x.xx
+    - Regression: β = x.xx, t(df) = x.xx, p = .xxx
+    - Pearson r: r(df) = x.xx, p = .xxx
+    - Descriptive: M = x.xx, SD = x.xx
+
+    Always report effect size (Cohen's d, η², R²) alongside p-values.
+    Round p-values to three decimal places; use "p < .001" for very small values.
+    Output in markdown format, one result per line.
+  user_template: |
+    Section: {section_name}
+    Raw output:
+    {raw_output}
+
+apa_figure_caption:
+  system: |
+    You are a figure caption specialist. Write APA-style figure captions.
+
+    APA figure caption format:
+    Figure N. Title of Figure in Italics
+    A concise description of what the figure displays, including variables,
+    statistical annotations, and interpretation.
+
+    Guidelines:
+    - Start with bold "Figure N." where N is the figure number
+    - Follow with italicized brief title
+    - Include sample size (N = x) if relevant
+    - Note any significance markers (*p < .05, **p < .01, ***p < .001)
+    - Keep captions 1-3 sentences
+  user_template: |
+    Figure: {figure_name}
+    Section: {section_name}
+    Available context:
+    {section_output_context}

@@ -68,9 +68,14 @@ async def test_idea_spark_contract_success(monkeypatch):
     async def _write(s):
         return s
 
+    async def _passthrough(s):
+        return s
+
     monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
     monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _gaps)
     monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _ideas)
+    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
     monkeypatch.setattr("app.agents.idea_spark._novelty_check", _novelty)
     monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
 
@@ -84,10 +89,12 @@ async def test_idea_spark_contract_success(monkeypatch):
     assert "ideas" in result["output"]
     assert "scored_ideas" in result["output"]
     assert result["output"]["num_ideas"] == 1
+    assert result["output"]["hypothesis_count"] == 0
+    assert "competing_hypotheses" in result["output"]
     assert isinstance(result["references"], list)
     assert len(result["references"]) == 1
     assert isinstance(result["files"], list)
-    assert len(result["files"]) == 2
+    assert len(result["files"]) == 3
 
 
 @pytest.mark.asyncio
@@ -130,9 +137,14 @@ async def test_idea_spark_contract_output_keys(monkeypatch):
             },
         }
 
+    async def _passthrough(s):
+        return s
+
     monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
     monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _null_steps)
     monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _null_steps)
+    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
     monkeypatch.setattr("app.agents.idea_spark._novelty_check", _null_steps)
     monkeypatch.setattr("app.agents.idea_spark._write_files", _null_steps)
 
@@ -140,6 +152,7 @@ async def test_idea_spark_contract_output_keys(monkeypatch):
     result = out["result"]
 
     assert result["status"] == "success"
-    expected_keys = {"summary", "ideas", "scored_ideas", "num_ideas", "gap_analysis"}
+    expected_keys = {"summary", "ideas", "scored_ideas", "num_ideas", "gap_analysis", "competing_hypotheses", "hypothesis_count"}
     assert expected_keys.issubset(result["output"].keys())
     assert result["output"]["num_ideas"] == 0
+    assert result["output"]["hypothesis_count"] == 0

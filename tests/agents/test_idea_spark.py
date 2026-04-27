@@ -57,9 +57,14 @@ async def test_idea_spark_success_flow(monkeypatch):
     async def _write(s):
         return s
 
+    async def _passthrough(s):
+        return s
+
     monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
     monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _gaps)
     monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _ideas)
+    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
     monkeypatch.setattr("app.agents.idea_spark._novelty_check", _novelty)
     monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
 
