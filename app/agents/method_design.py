@@ -91,6 +91,53 @@ async def _design_algorithm(state: AgentState) -> AgentState:
     }
 
 
+async def _assess_evidence_quality(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    papers: list[dict] = cv.get("papers", [])
+    papers_context = "\n".join(
+        f"- {p.get('title', '')} ({p.get('year', '')}) [{p.get('venue', 'unknown')}]"
+        for p in papers[:20]
+    )
+    prompt = load_prompt("method_design", "assess_evidence_quality")
+    p = format_prompt(
+        prompt,
+        architecture=cv.get("architecture", "")[:2000],
+        algorithm=cv.get("algorithm", "")[:2000],
+        papers_context=papers_context,
+    )
+    assessment = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "evidence_quality": assessment,
+        },
+        "current_step": "assess_evidence_quality",
+    }
+
+
+async def _generate_method_tradeoffs(state: AgentState) -> AgentState:
+    settings = get_settings()
+    cv = state["context_variables"]
+    prompt = load_prompt("method_design", "generate_method_tradeoffs")
+    p = format_prompt(
+        prompt,
+        architecture=cv.get("architecture", "")[:2000],
+        algorithm=cv.get("algorithm", "")[:2000],
+        evidence_quality=cv.get("evidence_quality", ""),
+    )
+    tradeoffs = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+    return {
+        **state,
+        "context_variables": {
+            **state["context_variables"],
+            "method_tradeoffs": tradeoffs,
+        },
+        "current_step": "generate_method_tradeoffs",
+    }
+
+
 async def _write_files(state: AgentState) -> AgentState:
     from app.tools.filesystem_tool import write_file
     from app.tools.latex_tool import generate_bib
@@ -115,6 +162,22 @@ async def _write_files(state: AgentState) -> AgentState:
         ws_root,
     )
 
+    # evidence_quality.md — GRADE assessment
+    await write_file(
+        pid,
+        "user_data/evidence_quality.md",
+        f"# Evidence Quality Assessment\n\n{cv.get('evidence_quality', 'No assessment available.')}",
+        ws_root,
+    )
+
+    # method_tradeoffs.md — tradeoff analysis
+    await write_file(
+        pid,
+        "user_data/method_tradeoffs.md",
+        f"# Method Tradeoffs\n\n{cv.get('method_tradeoffs', 'No tradeoff analysis available.')}",
+        ws_root,
+    )
+
     # references.bib
     papers: list[dict] = cv.get("papers", [])
     if papers:
@@ -136,18 +199,24 @@ async def run(state: AgentState) -> AgentState:
         state = await _load_context(state)
         state = await _design_architecture(state)
         state = await _design_algorithm(state)
+        state = await _assess_evidence_quality(state)
+        state = await _generate_method_tradeoffs(state)
         state = await _write_files(state)
         result = AgentResult(
             agent_name="method_design",
             status="success",
             output={
-                "summary": "Method design complete: architecture, algorithm, and references generated.",
+                "summary": "Method design complete: architecture, algorithm, GRADE evidence quality, tradeoffs, and references generated.",
                 "architecture": state["context_variables"].get("architecture", ""),
                 "algorithm": state["context_variables"].get("algorithm", ""),
+                "evidence_quality": state["context_variables"].get("evidence_quality", ""),
+                "method_tradeoffs": state["context_variables"].get("method_tradeoffs", ""),
             },
             files=[
                 "user_data/method_design.md",
                 "user_data/architecture_diagram.md",
+                "user_data/evidence_quality.md",
+                "user_data/method_tradeoffs.md",
                 "writing_space/latex/references.bib",
             ],
         )

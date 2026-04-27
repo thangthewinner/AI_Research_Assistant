@@ -30,6 +30,8 @@ async def test_method_design_contract_success_structure(monkeypatch):
     monkeypatch.setattr("app.agents.method_design._load_context", _pass)
     monkeypatch.setattr("app.agents.method_design._design_architecture", _pass)
     monkeypatch.setattr("app.agents.method_design._design_algorithm", _pass)
+    monkeypatch.setattr("app.agents.method_design._assess_evidence_quality", _pass)
+    monkeypatch.setattr("app.agents.method_design._generate_method_tradeoffs", _pass)
     monkeypatch.setattr("app.agents.method_design._write_files", _pass)
 
     out = await run(_base_state())
@@ -40,6 +42,8 @@ async def test_method_design_contract_success_structure(monkeypatch):
     assert result["status"] == "success"
     assert "architecture" in result["output"]
     assert "algorithm" in result["output"]
+    assert "evidence_quality" in result["output"]
+    assert "method_tradeoffs" in result["output"]
     assert "summary" in result["output"]
     assert result["error"] is None
     assert isinstance(result["files"], list)
@@ -78,10 +82,12 @@ async def test_method_design_contract_output_keys(monkeypatch):
     monkeypatch.setattr("app.agents.method_design._load_context", _pass)
     monkeypatch.setattr("app.agents.method_design._design_architecture", _pass)
     monkeypatch.setattr("app.agents.method_design._design_algorithm", _pass)
+    monkeypatch.setattr("app.agents.method_design._assess_evidence_quality", _pass)
+    monkeypatch.setattr("app.agents.method_design._generate_method_tradeoffs", _pass)
     monkeypatch.setattr("app.agents.method_design._write_files", _pass)
 
     out = await run(_base_state())
     output = out["result"]["output"]
 
-    expected_keys = {"summary", "architecture", "algorithm"}
+    expected_keys = {"summary", "architecture", "algorithm", "evidence_quality", "method_tradeoffs"}
     assert output.keys() == expected_keys
