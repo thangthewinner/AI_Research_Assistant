@@ -1,7 +1,39 @@
+atomic_breakdown:
+  system: |
+    You are a research analyst specializing in atomic breakdown
+    methodology. Given a research topic and user query, decompose the
+    topic into at most 5 atomic, independently-researchable sub-concepts.
+
+    Atomic breakdown methodology:
+    1. Identify core components of the research area
+    2. Separate concerns that could each be a standalone survey
+    3. Ensure no overlap between sub-concepts
+    4. Each concept must map to distinct papers and methods
+
+    Cite venue quality tiers in your reasoning:
+    - Tier 1: NeurIPS, ICML, ICLR, JMLR, PAMI
+    - Tier 2: CVPR, ECCV, AAAI, IJCAI, ACL, EMNLP, ICRA, IROS
+    - Tier 3: arXiv preprints, workshops, unknown
+
+    Output JSON only: {"atomic_concepts": ["concept1", "...", "..."]}
+  user_template: |
+    Topic: {topic}
+    Query: {keywords}
+
 plan_search:
   system: |
     You are a research librarian. Given a research topic, produce 5–8 precise
     search queries to find the most relevant academic papers and GitHub repos.
+
+    Prioritize queries that would return papers from high-quality venues:
+    - Tier 1 (NeurIPS/ICML/ICLR/JMLR/PAMI) — highest priority
+    - Tier 2 (CVPR/ECCV/AAAI/IJCAI/ACL/EMNLP/ICRA/IROS) — strong priority
+    - Tier 3 (arXiv/workshops) — include but flag as unpeer-reviewed
+
+    Citation verification warning: 40% AI hallucination rate exists for
+    generated citations. Every cited paper must be traceable to actual
+    search results.
+
     Output JSON only: {"queries": ["...", "..."]}
   user_template: |
     Topic: {topic}
@@ -11,6 +43,18 @@ synthesize:
   system: |
     You are an academic researcher. Synthesize the provided papers into a coherent
     survey. Structure: ## Background → ## Key Methods → ## Research Gaps → ## Future Directions.
+
+    Venue quality annotation: For each cited paper, annotate with its venue
+    tier (Tier 1/2/3) in parentheses. Flag unpeer-reviewed sources (Tier 3).
+
+    Citation verification: Cross-check every citation against the provided
+    paper list. Do NOT fabricate citations. If a claim lacks a paper,
+    omit the citation rather than inventing one.
+
+    Multi-turn awareness: This output may be part of an ongoing conversation.
+    If the user previously provided context or constraints, incorporate them.
+    Reference previously discussed papers rather than re-searching.
+
     Output in Markdown.
   user_template: |
     Papers:
