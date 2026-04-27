@@ -5,6 +5,7 @@ import re
 
 from app.agents._helpers import llm_call, prune_context, strip_code_fences, workspace_root
 from app.agents.base import case_not_resolved, case_partial, case_resolved
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
 from app.core.config import get_settings
@@ -345,27 +346,87 @@ async def run(state: AgentState) -> AgentState:
         total = len(step_results)
         output_files = ["notebook/results.json", "notebook/experiment_log.md"]
 
+        fix_history: list[dict] = cv.get("fix_history", [])
+        lessons = [
+            {
+                "attempt": f["attempt"],
+                "step": f.get("step", "unknown"),
+                "diagnosis": f.get("diagnosis", ""),
+                "type": f.get("fix_type", ""),
+            }
+            for f in fix_history
+        ]
+
+        experiment_output = {
+            "experiment_steps": cv.get("experiment_steps", []),
+            "step_results": step_results,
+            "success_count": success_count,
+            "total_steps": total,
+        }
+
         if total == 0:
-            return case_not_resolved(state, "No experiment steps were planned or executed.")
+            return {
+                **state,
+                "result": AgentResult(
+                    agent_name="auto_experiment",
+                    status="failed",
+                    output={"summary": "No experiment steps were planned or executed."},
+                    error="No experiment steps were planned or executed.",
+                ).model_dump(),
+            }
         if success_count == total:
-            return case_resolved(
-                state,
-                f"Experiment complete: {success_count}/{total} steps succeeded.",
-                output_files,
-            )
+            return {
+                **state,
+                "result": AgentResult(
+                    agent_name="auto_experiment",
+                    status="success",
+                    output={
+                        "summary": f"Experiment complete: {success_count}/{total} steps succeeded.",
+                        **experiment_output,
+                    },
+                    files=output_files,
+                    error=None,
+                    lessons=lessons,
+                ).model_dump(),
+            }
         if success_count > 0:
-            return case_partial(
-                state,
-                f"Experiment partial: {success_count}/{total} steps succeeded.",
-                f"{total - success_count} steps failed after 3 retries.",
-                output_files,
-            )
-        return case_not_resolved(
-            state,
-            f"All {total} experiment steps failed after retries.",
-        )
+            return {
+                **state,
+                "result": AgentResult(
+                    agent_name="auto_experiment",
+                    status="partial",
+                    output={
+                        "summary": f"Experiment partial: {success_count}/{total} steps succeeded.",
+                        **experiment_output,
+                    },
+                    files=output_files,
+                    error=f"{total - success_count} steps failed after 3 retries.",
+                    lessons=lessons,
+                ).model_dump(),
+            }
+        return {
+            **state,
+            "result": AgentResult(
+                agent_name="auto_experiment",
+                status="failed",
+                output={
+                    "summary": f"All {total} experiment steps failed after retries.",
+                    **experiment_output,
+                },
+                error=f"All {total} experiment steps failed after retries.",
+                lessons=lessons,
+            ).model_dump(),
+        }
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Auto Experiment crashed: {exc}")
+        return {
+            **state,
+            "result": AgentResult(
+                agent_name="auto_experiment",
+                status="failed",
+                output={},
+                error=f"Auto Experiment crashed: {exc}",
+            ).model_dump(),
+        }
 
 
 # Register

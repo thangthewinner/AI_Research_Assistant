@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import os
 
-from app.agents._helpers import format_refs, llm_call, workspace_root
-from app.agents.base import case_not_resolved, case_resolved
+from app.agents._helpers import llm_call, workspace_root
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
 from app.core.config import get_settings
@@ -137,17 +137,35 @@ async def run(state: AgentState) -> AgentState:
         state = await _design_architecture(state)
         state = await _design_algorithm(state)
         state = await _write_files(state)
-        return case_resolved(
-            state,
-            "Method design complete: architecture, algorithm, and references generated.",
-            [
+        result = AgentResult(
+            agent_name="method_design",
+            status="success",
+            output={
+                "summary": "Method design complete: architecture, algorithm, and references generated.",
+                "architecture": state["context_variables"].get("architecture", ""),
+                "algorithm": state["context_variables"].get("algorithm", ""),
+            },
+            files=[
                 "user_data/method_design.md",
                 "user_data/architecture_diagram.md",
                 "writing_space/latex/references.bib",
             ],
         )
+        return {
+            **state,
+            "result": result.model_dump(),
+        }
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Method Design failed: {exc}")
+        result = AgentResult(
+            agent_name="method_design",
+            status="failed",
+            output={},
+            error=f"Method Design failed: {exc}",
+        )
+        return {
+            **state,
+            "result": result.model_dump(),
+        }
 
 
 # Register

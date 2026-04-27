@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from app.agents._helpers import llm_call, strip_code_fences, workspace_root
-from app.agents.base import case_not_resolved, case_partial, case_resolved
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
 from app.core.config import get_settings
@@ -38,7 +38,13 @@ async def _parse_paper(state: AgentState) -> AgentState:
     else:
         results = search_arxiv(task, max_results=1)
         if not results:
-            return case_not_resolved(state, f"Could not find paper matching: {task}")  # type: ignore[return-value]
+            state["result"] = AgentResult(
+                agent_name="reproduce_paper",
+                status="failed",
+                output={},
+                error=f"Could not find paper matching: {task}",
+            ).model_dump()
+            return state
         arxiv_id = results[0]["arxiv_id"]
 
     paper = results[0]
@@ -251,20 +257,49 @@ async def run(state: AgentState) -> AgentState:
         cv = state["context_variables"]
         output_files = ["notebook/reproduced_code.py", "deliverables/comparison_report.md"]
 
+        paper = cv.get("paper", {})
+        references = [{
+            "arxiv_id": cv.get("arxiv_id", ""),
+            "title": paper.get("title", ""),
+        }]
+
         if cv.get("impl_success"):
-            return case_resolved(
-                state,
-                f"Paper '{cv.get('paper', {}).get('title', '')}' reproduced successfully.",
-                output_files,
-            )
-        return case_partial(
-            state,
-            "Code generated but execution encountered errors. See comparison_report.md.",
-            cv.get("impl_output", "Unknown error")[:300],
-            output_files,
-        )
+            state["result"] = AgentResult(
+                agent_name="reproduce_paper",
+                status="success",
+                output={
+                    "summary": f"Paper '{paper.get('title', '')}' reproduced successfully.",
+                    "reproduced_results": cv.get("impl_output", "")[:500],
+                    "code_repo": ["notebook/reproduced_code.py"],
+                    "arxiv_id": cv.get("arxiv_id", ""),
+                    "paper_title": paper.get("title", ""),
+                },
+                files=output_files,
+                references=references,
+            ).model_dump()
+            return state
+
+        state["result"] = AgentResult(
+            agent_name="reproduce_paper",
+            status="partial",
+            output={
+                "summary": "Code generated but execution encountered errors. See comparison_report.md.",
+                "impl_output": cv.get("impl_output", "")[:500],
+                "code_repo": ["notebook/reproduced_code.py"],
+            },
+            error=cv.get("impl_output", "Unknown error")[:300],
+            files=output_files,
+            references=references,
+        ).model_dump()
+        return state
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Reproduce Paper failed: {exc}")
+        state["result"] = AgentResult(
+            agent_name="reproduce_paper",
+            status="failed",
+            output={},
+            error=f"Reproduce Paper failed: {exc}",
+        ).model_dump()
+        return state
 
 
 # Register

@@ -4,7 +4,7 @@ import json
 import re
 
 from app.agents._helpers import llm_call, workspace_root
-from app.agents.base import case_not_resolved, case_resolved
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
 from app.core.config import get_settings
@@ -183,14 +183,43 @@ async def run(state: AgentState) -> AgentState:
         state = await _generate_ideas(state)
         state = await _novelty_check(state)
         state = await _write_files(state)
-        n = len(state["context_variables"].get("scored_ideas", []))
-        return case_resolved(
-            state,
-            f"Generated {n} research ideas with novelty scores.",
-            ["user_data/idea_proposal.md", "user_data/novelty_analysis.md"],
-        )
+        cv = state["context_variables"]
+        scored_ideas = cv.get("scored_ideas", [])
+        ideas = cv.get("ideas", [])
+        papers = cv.get("papers", [])
+
+        references = []
+        for p in papers:
+            if isinstance(p, dict):
+                references.append(
+                    {
+                        "title": p.get("title", ""),
+                        "authors": p.get("authors", ""),
+                    }
+                )
+
+        result = AgentResult(
+            agent_name="idea_spark",
+            status="success",
+            output={
+                "summary": f"Generated {len(scored_ideas)} research ideas with novelty scores.",
+                "ideas": ideas,
+                "scored_ideas": scored_ideas,
+                "num_ideas": len(scored_ideas),
+                "gap_analysis": cv.get("gap_analysis", ""),
+            },
+            references=references,
+            files=["user_data/idea_proposal.md", "user_data/novelty_analysis.md"],
+        ).model_dump()
+        return {**state, "result": result}
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Idea Spark failed: {exc}")
+        result = AgentResult(
+            agent_name="idea_spark",
+            status="failed",
+            output={},
+            error=f"Idea Spark failed: {exc}",
+        ).model_dump()
+        return {**state, "result": result}
 
 
 # Register

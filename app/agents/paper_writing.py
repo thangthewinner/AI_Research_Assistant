@@ -13,6 +13,7 @@ from app.agents._helpers import (
     workspace_root,
 )
 from app.agents.base import case_not_resolved, case_partial, case_resolved
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
 from app.core.config import get_settings
@@ -251,19 +252,39 @@ async def run(state: AgentState) -> AgentState:  # noqa: C901
         ]
 
         if cv.get("pdf_success"):
-            return case_resolved(
-                state,
-                "Paper written and PDF compiled successfully.",
-                section_files + ["deliverables/paper.pdf"],
+            result = AgentResult(
+                agent_name="paper_writing",
+                status="success",
+                output={
+                    "summary": "Paper written and PDF compiled successfully.",
+                    "latex_sections": section_files,
+                    "pdf_path": "deliverables/paper.pdf",
+                },
+                files=section_files + ["deliverables/paper.pdf"],
+                token_usage={},
             )
-        return case_partial(
-            state,
-            "LaTeX sections written but PDF compilation failed.",
-            f"Compiler log (last 300 chars): {cv.get('compile_log', '')[-300:]}",
-            section_files,
-        )
+        else:
+            result = AgentResult(
+                agent_name="paper_writing",
+                status="partial",
+                output={
+                    "summary": "LaTeX sections written but PDF compilation failed.",
+                    "latex_sections": section_files,
+                },
+                files=section_files,
+                error=f"Compiler log (last 300 chars): {cv.get('compile_log', '')[-300:]}",
+                token_usage={},
+            )
+        return {**state, "result": result.model_dump()}
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Paper Writing failed: {exc}")
+        result = AgentResult(
+            agent_name="paper_writing",
+            status="failed",
+            output={},
+            error=f"Paper Writing failed: {exc}",
+            token_usage={},
+        )
+        return {**state, "result": result.model_dump()}
 
 
 # Register
