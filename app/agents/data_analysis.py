@@ -5,10 +5,9 @@ import os
 import re
 
 from app.agents._helpers import llm_call, strip_code_fences, workspace_root
-from app.agents.base import case_not_resolved, case_resolved
+from app.agents.contracts import AgentResult
 from app.agents.prompts import format_prompt, load_prompt
 from app.agents.state import AgentState
-from app.core.config import get_settings
 
 
 # ---------------------------------------------------------------------------
@@ -49,10 +48,26 @@ async def _read_dataset(state: AgentState) -> AgentState:
             state["project_uuid"], dataset_rel, settings.workspace_root
         )
     except ValueError as exc:
-        return case_not_resolved(state, f"Invalid dataset path: {exc}")  # type: ignore[return-value]
+        return {
+            **state,
+            "result": AgentResult(
+                agent_name="data_analysis",
+                status="failed",
+                output={},
+                error=f"Invalid dataset path: {exc}",
+            ).model_dump(),
+        }
 
     if not os.path.exists(dataset_abs):
-        return case_not_resolved(state, f"Dataset file not found: {dataset_rel}")  # type: ignore[return-value]
+        return {
+            **state,
+            "result": AgentResult(
+                agent_name="data_analysis",
+                status="failed",
+                output={},
+                error=f"Dataset file not found: {dataset_rel}",
+            ).model_dump(),
+        }
 
     preview_code = f"""
 import pandas as pd, json, sys
@@ -229,13 +244,28 @@ async def run(state: AgentState) -> AgentState:
         cv = state["context_variables"]
         success = sum(1 for s in cv.get("section_outputs", []) if s.get("success"))
         total = len(cv.get("section_outputs", []))
-        return case_resolved(
-            state,
-            f"EDA complete: {success}/{total} sections analysed.",
-            ["deliverables/eda_report.md", "deliverables/stats.json"],
+        result = AgentResult(
+            agent_name="data_analysis",
+            status="success",
+            output={
+                "summary": f"EDA complete: {success}/{total} sections analysed.",
+                "analysis_results": cv.get("section_outputs", []),
+            },
+            files=["deliverables/eda_report.md", "deliverables/stats.json"],
+            token_usage={},
+            error=None,
         )
+        return {**state, "result": result.model_dump()}
     except Exception as exc:  # noqa: BLE001
-        return case_not_resolved(state, f"Data Analysis failed: {exc}")
+        return {
+            **state,
+            "result": AgentResult(
+                agent_name="data_analysis",
+                status="failed",
+                output={},
+                error=f"Data Analysis failed: {exc}",
+            ).model_dump(),
+        }
 
 
 # Register
