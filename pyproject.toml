@@ -28,6 +28,7 @@ dependencies = [
     "uvicorn>=0.45.0",
     "sse-starlette>=3.3.4",
     "pdfminer-six>=20260107",
+    "langdetect>=1.0.9",
 ]
 
 [tool.pytest.ini_options]

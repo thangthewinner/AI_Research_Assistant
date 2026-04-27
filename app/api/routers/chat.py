@@ -22,11 +22,11 @@ def _derive_project_name(msg: str) -> str:
     return " ".join(words[:5]) + "..."
 
 
-def _load_chat_history(project_uuid: str, agent_name: str) -> list[dict]:
+def _load_chat_history(project_uuid: str) -> list[dict]:
     db = get_db()
     rows = db.execute(
-        "SELECT role, content FROM messages WHERE project_uuid=? AND agent_name=? ORDER BY rowid",
-        (project_uuid, agent_name),
+        "SELECT role, content FROM messages WHERE project_uuid=? ORDER BY created_at ASC",
+        (project_uuid,),
     ).fetchall()
     db.close()
     return [{"role": r["role"], "content": r["content"]} for r in rows]
@@ -58,7 +58,7 @@ async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
         pid, _ = create_project(name, "")
         project_uuid = pid
 
-    chat_history = _load_chat_history(project_uuid, agent_name)
+    chat_history = _load_chat_history(project_uuid)
 
     async def event_generator():
         try:

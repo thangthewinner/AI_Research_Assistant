@@ -75,17 +75,18 @@ def _retry_decorator():
     )
 
 
-async def llm_call(model: str, system: str, user: str, *, state: AgentState | None = None) -> str | None:
+async def llm_call(model: str, system: str, user: str, messages: list[dict] | None = None, *, state: AgentState | None = None) -> str | None:
     from litellm import acompletion  # type: ignore[import-untyped]
 
     @_retry_decorator()
     async def _call():
+        _messages = messages if messages is not None else [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
         resp = await acompletion(
             model=model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+            messages=_messages,
         )
 
         if state is not None:

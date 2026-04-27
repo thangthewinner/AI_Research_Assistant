@@ -356,11 +356,43 @@ async def run(state: AgentState) -> AgentState:
         hypothesis_count = sum(
             len(i.get("competing_hypotheses", [])) for i in scored_ideas
         )
+        # Build Markdown-formatted summary
+        ideas_for_summary = scored_ideas or []
+        if not ideas_for_summary:
+            summary = "No research ideas were generated. Try refining your survey or topic."
+        else:
+            lines = [f"# Research Ideas ({len(ideas_for_summary)} ideas, {hypothesis_count} hypotheses)\n"]
+            for i, idea in enumerate(ideas_for_summary, 1):
+                title = idea.get("title") or "Untitled idea"
+                lines.append(f"## Idea {i}: {title}")
+                if idea.get("motivation"):
+                    lines.append(f"**Motivation:** {idea['motivation']}")
+                if idea.get("novelty"):
+                    lines.append(f"**Novelty:** {idea['novelty']}")
+                if idea.get("approach"):
+                    lines.append(f"**Approach:** {idea['approach']}")
+                ln = idea.get("llm_novelty")
+                lf = idea.get("llm_feasibility")
+                eq = idea.get("evidence_quality", "")
+                if ln is not None or lf is not None:
+                    lines.append(f"**Scores:** Novelty={ln}/10  |  Feasibility={lf}/10  |  Evidence={eq}")
+                hyps = idea.get("competing_hypotheses", [])
+                if hyps:
+                    lines.append(f"\n### Competing Hypotheses ({len(hyps)})")
+                    for j, h in enumerate(hyps, 1):
+                        lines.append(f"**H{j}:** {h.get('title', 'Untitled')}")
+                        if h.get("premise"):
+                            lines.append(f"- {h['premise']}")
+                lines.append("")
+            summary = "\n".join(lines)
+        # Truncate to 3000 chars if needed
+        if len(summary) > 3000:
+            summary = summary[:3000]
         result = AgentResult(
             agent_name="idea_spark",
             status="success",
             output={
-                "summary": f"Generated {len(scored_ideas)} research ideas with {hypothesis_count} competing hypotheses and novelty scores.",
+                "summary": summary,
                 "ideas": ideas,
                 "scored_ideas": scored_ideas,
                 "num_ideas": len(scored_ideas),
