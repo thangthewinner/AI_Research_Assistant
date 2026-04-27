@@ -5,14 +5,6 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Trash2, MessageSquare, Plus } from "lucide-react";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
   fetchProjects,
   createProject,
   deleteProject as apiDeleteProject,
@@ -33,9 +25,6 @@ interface LeftSidebarProps {
 
 export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSidebarProps) {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newTopic, setNewTopic] = useState("");
   const [creating, setCreating] = useState(false);
 
   const load = async () => {
@@ -72,14 +61,17 @@ export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSid
   };
 
   const handleCreate = async () => {
-    if (!newName.trim()) return;
+    const name = `Session ${new Date().toLocaleString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      day: "2-digit",
+      month: "2-digit",
+    })}`;
     setCreating(true);
     try {
-      const result = await createProject(newName.trim(), newTopic.trim());
+      const result = await createProject(name, "");
       await load();
-      setDialogOpen(false);
-      setNewName("");
-      setNewTopic("");
       if (result.uuid) {
         onSelectProject(result.uuid);
       }
@@ -94,39 +86,16 @@ export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSid
     <div className="flex flex-col h-full p-4 gap-4">
       <div className="flex items-center justify-between">
         <h2 className="font-semibold text-lg">Sessions</h2>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger render={<Button variant="default" size="sm" className="h-7 gap-1" />}>
-            <Plus className="w-4 h-4" />
-            New
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>New Research Session</DialogTitle>
-            </DialogHeader>
-            <div className="flex flex-col gap-3">
-              <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Name</label>
-                <Input
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. My Research Project"
-                  onKeyDown={(e) => e.key === "Enter" && handleCreate()}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-slate-600 mb-1 block">Topic</label>
-                <Input
-                  value={newTopic}
-                  onChange={(e) => setNewTopic(e.target.value)}
-                  placeholder="e.g. AI safety in LLM reasoning"
-                />
-              </div>
-              <Button onClick={handleCreate} disabled={creating || !newName.trim()}>
-                {creating ? "Creating..." : "Create"}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+        <Button
+          variant="default"
+          size="sm"
+          className="h-7 gap-1"
+          onClick={handleCreate}
+          disabled={creating}
+        >
+          <Plus className="w-4 h-4" />
+          New
+        </Button>
       </div>
       <ScrollArea className="flex-1">
         <div className="flex flex-col gap-2">
