@@ -9,6 +9,7 @@ from app.agents.state import AgentState
 from app.agents.registry import get as get_agent
 from app.agents.hitl_gate import HITLGateManager
 from app.agents.lesson_store import Lesson, LessonStore, format_lessons
+from app.core.logging import log_event
 from app.core.workspace import create_workspace
 from app.core.hardware import get_hardware_info
 from app.core.config import get_settings
@@ -192,6 +193,7 @@ async def run_agent(
 ) -> AsyncGenerator[str, None]:
     """Main entry point called by the UI."""
     if mode not in VALID_MODES:
+        log_event(project_uuid, agent_name=agent_name, step="validate_mode", event_type="step_failed", status="failed", error=f"Invalid mode: {mode}", workspace_root=workspace_root)
         yield json.dumps({"type": "result", "text": f"✗ Invalid mode '{mode}'. Must be one of: {', '.join(sorted(VALID_MODES))}"})
         return
 
@@ -226,15 +228,19 @@ async def run_agent(
         "token_log": [],
     }
 
+    log_event(project_uuid, agent_name=agent_name, step="start", event_type="agent_start", status="running", workspace_root=workspace_root)
     yield json.dumps({"type": "log", "text": f"⟳ Starting @{agent_name} (mode: {mode})..."})
 
     try:
         state = parse_intent(state)
+        log_event(project_uuid, agent_name=agent_name, step="parse_intent", event_type="step_complete", status="success", workspace_root=workspace_root)
         yield json.dumps({"type": "log", "text": "⟳ Step: parse_intent"})
 
         state = load_context(state)
+        log_event(project_uuid, agent_name=agent_name, step="load_context", event_type="step_complete", status="success", workspace_root=workspace_root)
         yield json.dumps({"type": "log", "text": "⟳ Step: load_context"})
     except Exception as exc:
+        log_event(project_uuid, agent_name=agent_name, step="setup", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
         yield json.dumps({"type": "log", "text": f"✗ Setup failed: {exc}"})
         db.execute(
             "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
@@ -252,6 +258,7 @@ async def run_agent(
             else:
                 state = await dispatch_agent(state)
         except KeyError:
+            log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="partial", error="Agent not implemented", workspace_root=workspace_root)
             yield json.dumps({"type": "log", "text": f"⚠ Agent '{state['agent_name']}' not yet implemented. Using stub."})
             state = {
                 **state,
@@ -263,6 +270,7 @@ async def run_agent(
                 },
             }
         except Exception as exc:
+            log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
             yield json.dumps({"type": "log", "text": f"✗ Agent execution failed: {exc}"})
             state = {
                 **state,
@@ -282,9 +290,11 @@ async def run_agent(
             break
         if route == "increment_retry":
             state = increment_retry(state)
+            log_event(project_uuid, agent_name=state["agent_name"], step="retry", event_type="step_retry", status="retrying", workspace_root=workspace_root)
             yield json.dumps({"type": "log", "text": f"⟳ Step: retry {state['retry_count']}"})
             continue
 
+        log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="failed", error="Retries exhausted", workspace_root=workspace_root)
         state = save_error(state)
         break
 
@@ -295,6 +305,7 @@ async def run_agent(
             if final["status"] == "success"
             else ("⚠" if final["status"] == "partial" else "✗")
         )
+        log_event(project_uuid, agent_name=state["agent_name"], step="complete", event_type="agent_complete", status=final["status"], workspace_root=workspace_root)
         yield json.dumps({"type": "log", "text": f"{status_icon} {state['agent_name']} {final['status']}"})
         yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
 
