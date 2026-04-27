@@ -95,11 +95,9 @@ export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSid
       <div className="flex items-center justify-between">
         <h2 className="font-semibold text-lg">Sessions</h2>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button variant="default" size="sm" className="h-7 gap-1">
-              <Plus className="w-4 h-4" />
-              New
-            </Button>
+          <DialogTrigger render={<Button variant="default" size="sm" className="h-7 gap-1" />}>
+            <Plus className="w-4 h-4" />
+            New
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
