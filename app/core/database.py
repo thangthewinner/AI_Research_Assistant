@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 
-from sqlalchemy import create_engine, text, Engine
+from sqlalchemy import create_engine, event, text, Engine
 
 from app.core.config import get_settings
 
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role         TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
     content      TEXT NOT NULL,
     agent_name   TEXT,
+    attachments  TEXT NOT NULL DEFAULT '[]',
     created_at   TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_messages_project ON messages(project_uuid, created_at DESC);
@@ -122,15 +124,21 @@ def get_engine() -> Engine:
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         _engine = create_engine(
             f"sqlite:///{db_path}",
-            connect_args={"check_same_thread": False},
+            connect_args={"check_same_thread": False, "timeout": 30},
         )
+
+        @event.listens_for(_engine, "connect")
+        def _configure_sqlite_connection(dbapi_connection, _connection_record):
+            dbapi_connection.execute("PRAGMA foreign_keys = ON")
+            dbapi_connection.execute("PRAGMA busy_timeout = 30000")
+            dbapi_connection.execute("PRAGMA journal_mode = WAL")
+
     return _engine
 
 
 def init_db(engine: Engine | None = None) -> None:
     engine = engine or get_engine()
-    with engine.connect() as conn:
-        conn.execute(text("PRAGMA foreign_keys = ON"))
+    with engine.begin() as conn:
         for statement in _SCHEMA.split(";"):
             stmt = statement.strip()
             if stmt:
@@ -140,31 +148,35 @@ def init_db(engine: Engine | None = None) -> None:
                 text("INSERT OR IGNORE INTO settings (key, value) VALUES (:k, :v)"),
                 {"k": key, "v": value},
             )
+
+    db_path = engine.url.database
+    with sqlite3.connect(db_path, timeout=30) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA journal_mode = WAL")
+        project_columns = [row[1] for row in conn.execute("PRAGMA table_info(projects)").fetchall()]
+        if "deadline" not in project_columns:
+            conn.execute("ALTER TABLE projects ADD COLUMN deadline TEXT")
+        message_columns = [row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()]
+        if "attachments" not in message_columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
         conn.commit()
 
-    # Migration: add deadline column to existing projects tables
-    db_path = engine.url.database
-    import sqlite3
-    with sqlite3.connect(db_path) as conn:
-        cursor = conn.execute("PRAGMA table_info(projects)")
-        columns = [row[1] for row in cursor.fetchall()]
-        if "deadline" not in columns:
-            conn.execute("ALTER TABLE projects ADD COLUMN deadline TEXT")
-            conn.commit()
-
-
-import sqlite3
 
 def get_db():
     """Return a raw connection for direct SQL queries."""
     engine = get_engine()
     db_path = engine.url.database
-    
-    # Create an independent connection to avoid mutating the SQLAlchemy pool's DBAPI connections
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn = sqlite3.connect(
+        db_path,
+        check_same_thread=False,
+        timeout=30,
+        isolation_level=None,
+    )
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.row_factory = _dict_factory
-    
     return conn
 
 

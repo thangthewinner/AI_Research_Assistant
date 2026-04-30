@@ -1,18 +1,57 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.orchestrator import PipelineStep, run_agent, run_pipeline
+from app.api.routers.workspace import _preview_kind
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.workspace import resolve_safe_path
 from app.ui.state_helpers import create_project, persist_message
 
 router = APIRouter()
+
+_ALLOWED_ATTACHMENT_EXTENSIONS = {
+    ".pdf",
+    ".txt",
+    ".md",
+    ".docx",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".csv",
+    ".xlsx",
+}
+_MAX_ATTACHMENTS = 5
+_MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
+
+
+class ChatPayload(BaseModel):
+    agent_key: str
+    message: str
+    project_uuid: str | None = None
+    mode: Literal["ask", "plan", "execute"] = "ask"
+
+
+class PipelineStepPayload(BaseModel):
+    agent_key: str
+    message: str = ""
+    mode: Literal["ask", "plan", "execute"] = "execute"
+
+
+class PipelinePayload(BaseModel):
+    steps: list[PipelineStepPayload]
+    project_uuid: str | None = None
+    stop_on_failure: bool = True
 
 
 def _derive_project_name(msg: str) -> str:
@@ -25,51 +64,147 @@ def _derive_project_name(msg: str) -> str:
 def _load_chat_history(project_uuid: str) -> list[dict]:
     db = get_db()
     rows = db.execute(
-        "SELECT role, content FROM messages WHERE project_uuid=? ORDER BY created_at ASC",
+        "SELECT role, content, attachments FROM messages WHERE project_uuid=? ORDER BY created_at ASC",
         (project_uuid,),
     ).fetchall()
     db.close()
-    return [{"role": r["role"], "content": r["content"]} for r in rows]
+    return [
+        {
+            "role": r["role"],
+            "content": r["content"],
+            "attachments": json.loads(r["attachments"] or "[]"),
+        }
+        for r in rows
+    ]
+
+
+def _normalize_agent_name(agent_key: str) -> str:
+    agent_name = agent_key.lstrip("@").replace("-", "_")
+    return agent_name or "ask"
+
+
+def _validate_chat_inputs(message: str, attachments: list) -> None:
+    if len(attachments) > _MAX_ATTACHMENTS:
+        raise HTTPException(status_code=400, detail="Maximum 5 attachments allowed")
+    if not message.strip() and not attachments:
+        raise HTTPException(status_code=400, detail="Message or attachment is required")
+
+
+def _get_unique_attachment_path(
+    project_uuid: str,
+    filename: str,
+    reserved_paths: set[str] | None = None,
+) -> tuple[str, Path]:
+    candidate = Path(filename)
+    stem = candidate.stem or "upload"
+    suffix = candidate.suffix
+    counter = 0
+    reserved_paths = reserved_paths or set()
+
+    while True:
+        unique_name = filename if counter == 0 else f"{stem}-{counter}{suffix}"
+        relative_path = f"user_data/{unique_name}"
+        target_path = Path(resolve_safe_path(project_uuid, relative_path))
+        if relative_path not in reserved_paths and not target_path.exists():
+            return relative_path, target_path
+        counter += 1
+
+
+def _prepare_attachments(project_uuid: str, attachments: list) -> tuple[list[dict], list[tuple[Path, bytes]]]:
+    metadata: list[dict] = []
+    prepared_files: list[tuple[Path, bytes]] = []
+    reserved_names: set[str] = set()
+
+    for attachment in attachments:
+        filename = Path(attachment.filename or "upload.bin").name
+        extension = Path(filename).suffix.lower()
+        if extension not in _ALLOWED_ATTACHMENT_EXTENSIONS:
+            raise HTTPException(status_code=400, detail="Unsupported attachment type")
+
+        content = attachment.file.read()
+        if len(content) > _MAX_ATTACHMENT_SIZE:
+            raise HTTPException(status_code=413, detail="Attachment exceeds 10MB limit")
+
+        relative_path, target_path = _get_unique_attachment_path(project_uuid, filename, reserved_names)
+        reserved_names.add(relative_path)
+
+        prepared_files.append((target_path, content))
+        metadata.append(
+            {
+                "name": target_path.name,
+                "path": relative_path,
+                "preview_kind": _preview_kind(target_path),
+                "size": len(content),
+            }
+        )
+
+    return metadata, prepared_files
+
+
+async def _parse_chat_request(request: Request) -> tuple[ChatPayload, list, bool]:
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith("application/json"):
+        payload = ChatPayload.model_validate(await request.json())
+        return payload, [], False
+
+    form = await request.form()
+    payload = ChatPayload(
+        agent_key=str(form.get("agent_key", "")),
+        message=str(form.get("message", "")),
+        project_uuid=str(form.get("project_uuid")) if form.get("project_uuid") else None,
+        mode=str(form.get("mode", "ask")),
+    )
+    attachments = [
+        value
+        for value in form.getlist("attachments")
+        if hasattr(value, "filename") and hasattr(value, "file")
+    ]
+    return payload, attachments, True
 
 
 _FORWARD_EVENTS = frozenset({"log", "step_start", "step_complete", "step_error", "cost"})
 
 
-class ChatPayload(BaseModel):
-    agent_key: str
-    message: str
-    project_uuid: str | None = None
-    mode: Literal["ask", "plan", "execute"] = "ask"
-
-
 @router.post("/chat")
-async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
+async def chat_stream(request: Request) -> EventSourceResponse:
+    payload, uploads, is_multipart = await _parse_chat_request(request)
     settings = get_settings()
-    agent_name = payload.agent_key.lstrip("@").replace("-", "_")
-    if not agent_name:
-        agent_name = "ask"
+    agent_name = _normalize_agent_name(payload.agent_key)
     message = payload.message
     workspace_root = settings.workspace_root
     mode = payload.mode
 
     project_uuid = payload.project_uuid
     if not project_uuid:
-        name = _derive_project_name(message)
+        name = _derive_project_name(message) if message.strip() else "New chat"
         pid, _ = create_project(name, "")
         project_uuid = pid
+
+    _validate_chat_inputs(message, uploads)
+    attachments: list[dict] = []
+    prepared_files: list[tuple[Path, bytes]] = []
+    if is_multipart:
+        attachments, prepared_files = _prepare_attachments(project_uuid, uploads)
+
+    try:
+        persist_message(project_uuid, agent_name, message, "user", attachments=attachments)
+        for target_path, content in prepared_files:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_bytes(content)
+    except Exception:
+        for target_path, _ in prepared_files:
+            if target_path.exists():
+                target_path.unlink()
+        raise
 
     chat_history = _load_chat_history(project_uuid)
 
     async def event_generator():
-        try:
-            persist_message(project_uuid, agent_name, message, "user")
-        except Exception:
-            pass
         if not payload.project_uuid:
             yield {
                 "event": "project",
                 "data": json.dumps(
-                    {"type": "project_created", "uuid": project_uuid, "name": _derive_project_name(message)}
+                    {"type": "project_created", "uuid": project_uuid, "name": _derive_project_name(message) if message.strip() else "New chat"}
                 ),
             }
         try:
@@ -97,18 +232,6 @@ async def chat_stream(payload: ChatPayload) -> EventSourceResponse:
             }
 
     return EventSourceResponse(event_generator())
-
-
-class PipelineStepPayload(BaseModel):
-    agent_key: str
-    message: str = ""
-    mode: Literal["ask", "plan", "execute"] = "execute"
-
-
-class PipelinePayload(BaseModel):
-    steps: list[PipelineStepPayload]
-    project_uuid: str | None = None
-    stop_on_failure: bool = True
 
 
 @router.post("/chat/pipeline")

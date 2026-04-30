@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid as _uuid
 
 from app.core.config import get_settings
@@ -104,7 +105,6 @@ def save_settings_to_db(
     db.commit()
     db.close()
 
-    # Write API keys to .env (python-dotenv required)
     try:
         import pathlib
         import dotenv
@@ -115,7 +115,7 @@ def save_settings_to_db(
         if anthropic_key.strip():
             dotenv.set_key(str(env_path), "ANTHROPIC_API_KEY", anthropic_key.strip())
     except ImportError:
-        pass  # python-dotenv not available; keys unchanged
+        pass
 
     return "✓ Settings saved"
 
@@ -192,27 +192,31 @@ def persist_message(
     agent_name: str,
     content: str,
     role: str = "assistant",
+    attachments: list[dict] | None = None,
 ) -> None:
     """Save chat message to messages table."""
     db = get_db()
     db.execute(
-        "INSERT INTO messages (uuid, project_uuid, role, content, agent_name) VALUES (?,?,?,?,?)",
-        (str(_uuid.uuid4()), project_uuid, role, content, agent_name),
+        "INSERT INTO messages (uuid, project_uuid, role, content, agent_name, attachments) VALUES (?,?,?,?,?,?)",
+        (str(_uuid.uuid4()), project_uuid, role, content, agent_name, json.dumps(attachments or [])),
     )
     db.commit()
     db.close()
 
 
 def load_message_history(project_uuid: str) -> list[dict]:
-    """Load previous messages for a project from DB in Gradio chatbot format.
-
-    Returns list of ``{"role": "user"|"assistant", "content": "..."}`` dicts,
-    compatible with ``gr.Chatbot(type="messages")``.
-    """
+    """Load previous messages for a project from DB in Gradio chatbot format."""
     db = get_db()
     rows = db.execute(
-        "SELECT role, content FROM messages WHERE project_uuid=? ORDER BY rowid",
+        "SELECT role, content, attachments FROM messages WHERE project_uuid=? ORDER BY rowid",
         (project_uuid,),
     ).fetchall()
     db.close()
-    return [{"role": r["role"], "content": r["content"]} for r in rows]
+    return [
+        {
+            "role": r["role"],
+            "content": r["content"],
+            "attachments": json.loads(r["attachments"] or "[]"),
+        }
+        for r in rows
+    ]
