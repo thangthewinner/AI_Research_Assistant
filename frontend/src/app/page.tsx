@@ -1,14 +1,31 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { LeftSidebar } from "@/components/layout/LeftSidebar";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChatPanel } from "@/components/chat/ChatPanel";
-import { RightPanel } from "@/components/layout/RightPanel";
+import { LeftSidebar } from "@/components/layout/LeftSidebar";
+import { ResizableColumns } from "@/components/layout/ResizableColumns";
+import { loadPreviewableFile, loadWorkspaceFiles, toPreviewKind } from "@/components/workspace/api";
+import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
+import { WorkspaceTreePanel } from "@/components/workspace/WorkspaceTreePanel";
+import type { PreviewableFile, ReaderFileTab, WorkspaceNode } from "@/components/workspace/model";
+import { useWorkspaceState } from "@/components/workspace/useWorkspaceState";
 
 export default function Home() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [projectRefresh, setProjectRefresh] = useState(0);
   const [logs, setLogs] = useState<string[]>([]);
+  const [files, setFiles] = useState<WorkspaceNode[]>([]);
+  const [previewFile, setPreviewFile] = useState<PreviewableFile | null>(null);
+  const [sessionsCollapsed, setSessionsCollapsed] = useState(false);
+  const [chatWidth, setChatWidth] = useState(1.2);
+  const [readerWidth, setReaderWidth] = useState(1.1);
+  const [workspaceWidth] = useState(0.9);
+  const { state, openFile, activateTab, closeTab, selectNode, reset } = useWorkspaceState();
+
+  const activeFileTab = state.tabs.find(
+    (tab): tab is ReaderFileTab => tab.id === state.activeTabId && tab.kind === "file"
+  );
+  const activePath = activeFileTab?.path ?? null;
 
   const appendLog = useCallback((text: string) => {
     setLogs((prev) => [...prev, text]);
@@ -18,29 +35,131 @@ export default function Home() {
     setLogs([]);
   }, []);
 
+  const handleSelectProject = useCallback(
+    (projectUuid: string | null) => {
+      setActiveProject(projectUuid);
+      setFiles([]);
+      setPreviewFile(null);
+      reset();
+    },
+    [reset]
+  );
+
+  useEffect(() => {
+    if (!activeProject) {
+      return;
+    }
+
+    loadWorkspaceFiles(activeProject)
+      .then(setFiles)
+      .catch(() => setFiles([]));
+  }, [activeProject, projectRefresh]);
+
+  useEffect(() => {
+    if (!activeProject || !activePath) {
+      return;
+    }
+
+    loadPreviewableFile(activeProject, activePath)
+      .then(setPreviewFile)
+      .catch(() => {
+        setPreviewFile({
+          path: activePath,
+          name: activePath.split("/").pop() ?? activePath,
+          previewKind: "unsupported",
+          content: "",
+          assetUrl: "",
+        });
+      });
+  }, [activeProject, activePath]);
+
+  const visiblePreviewFile = useMemo(() => {
+    if (!activeProject || !activePath) {
+      return null;
+    }
+
+    return previewFile;
+  }, [activePath, activeProject, previewFile]);
+
+  const handleOpen = (path: string) => {
+    const matched = files.find((file) => file.path === path);
+    if (!matched) return;
+    openFile({
+      id: `file:${matched.path}`,
+      kind: "file",
+      path: matched.path,
+      name: matched.name,
+      previewKind: toPreviewKind(matched.path),
+    });
+  };
+
+  const handleMessageSent = useCallback(() => {
+    setProjectRefresh((prev) => prev + 1);
+  }, []);
+
+  const handleResize = (column: "chat" | "reader", nextWidth: number) => {
+    if (column === "chat") {
+      setChatWidth(nextWidth);
+      return;
+    }
+
+    setReaderWidth(nextWidth);
+  };
+
   return (
-    <div className="flex h-full w-full">
-      <aside className="w-72 border-r border-slate-200 bg-white flex flex-col shrink-0">
+    <div
+      className="grid h-full w-full bg-slate-50"
+      style={{ gridTemplateColumns: sessionsCollapsed ? "4rem minmax(0,1fr)" : "18rem minmax(0,1fr)" }}
+    >
+      <aside className="min-h-0 border-r border-slate-200 bg-white">
         <LeftSidebar
           activeProject={activeProject}
-          onSelectProject={setActiveProject}
+          onSelectProject={(uuid) => handleSelectProject(uuid || null)}
           refresh={projectRefresh}
+          collapsed={sessionsCollapsed}
+          onToggleCollapsed={() => setSessionsCollapsed((prev) => !prev)}
         />
       </aside>
 
-      <main className="flex-1 flex flex-col min-w-0">
-        <ChatPanel
-          activeProject={activeProject}
-          onSelectProject={setActiveProject}
-          onProjectCreated={() => setProjectRefresh((p) => p + 1)}
-          onLog={appendLog}
-          onClearLogs={clearLogs}
-        />
-      </main>
+      <ResizableColumns
+        chatWidth={chatWidth}
+        readerWidth={readerWidth}
+        workspaceWidth={workspaceWidth}
+        onResize={handleResize}
+      >
+        <main className="min-w-0 min-h-0 border-r border-slate-200 bg-white">
+          <ChatPanel
+            activeProject={activeProject}
+            onSelectProject={handleSelectProject}
+            onProjectCreated={() => setProjectRefresh((prev) => prev + 1)}
+            onLog={appendLog}
+            onClearLogs={clearLogs}
+            onOpenAttachment={handleOpen}
+            onMessageSent={handleMessageSent}
+          />
+        </main>
 
-      <aside className="w-80 border-l border-slate-200 bg-white flex flex-col shrink-0">
-        <RightPanel activeProject={activeProject} logs={logs} />
-      </aside>
+        <section className="min-w-0 min-h-0 p-4">
+          <WorkspacePanel
+            tabs={state.tabs}
+            activeTabId={state.activeTabId}
+            previewFile={visiblePreviewFile}
+            logs={logs}
+            onActivateTab={activateTab}
+            onCloseTab={closeTab}
+          />
+        </section>
+
+        <section className="min-w-0 min-h-0 p-4">
+          <WorkspaceTreePanel
+            files={activeProject ? files : []}
+            selectedPath={state.selectedPath}
+            activePath={activePath}
+            onSelect={selectNode}
+            onOpen={handleOpen}
+          />
+        </section>
+      </ResizableColumns>
     </div>
   );
 }

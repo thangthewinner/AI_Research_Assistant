@@ -3,12 +3,8 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Trash2, MessageSquare, Plus } from "lucide-react";
-import {
-  fetchProjects,
-  createProject,
-  deleteProject as apiDeleteProject,
-} from "@/lib/api";
+import { MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Trash2 } from "lucide-react";
+import { createProject, deleteProject as apiDeleteProject, fetchProjects } from "@/lib/api";
 
 interface Project {
   uuid: string;
@@ -21,30 +17,57 @@ interface LeftSidebarProps {
   activeProject: string | null;
   onSelectProject: (uuid: string) => void;
   refresh: number;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
 }
 
-export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSidebarProps) {
+function mapProjects(rows: unknown[]): Project[] {
+  return rows.map((r) => ({
+    uuid: (r as unknown[])[0] as string,
+    name: (r as unknown[])[1] as string,
+    topic: (r as unknown[])[2] as string,
+    status: (r as unknown[])[3] as string,
+  }));
+}
+
+export function LeftSidebar({
+  activeProject,
+  onSelectProject,
+  refresh,
+  collapsed,
+  onToggleCollapsed,
+}: LeftSidebarProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [creating, setCreating] = useState(false);
 
   const load = async () => {
     try {
       const rows = await fetchProjects();
-      setProjects(
-        rows.map((r: unknown[]) => ({
-          uuid: r[0] as string,
-          name: r[1] as string,
-          topic: r[2] as string,
-          status: r[3] as string,
-        }))
-      );
+      setProjects(mapProjects(rows));
     } catch (err) {
       console.error("Failed to load projects:", err);
     }
   };
 
   useEffect(() => {
-    load();
+    let cancelled = false;
+
+    async function loadProjects() {
+      try {
+        const rows = await fetchProjects();
+        if (!cancelled) {
+          setProjects(mapProjects(rows));
+        }
+      } catch (err) {
+        console.error("Failed to load projects:", err);
+      }
+    }
+
+    void loadProjects();
+
+    return () => {
+      cancelled = true;
+    };
   }, [refresh]);
 
   const handleDelete = async (uuid: string, e: React.MouseEvent) => {
@@ -82,25 +105,50 @@ export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSid
     }
   };
 
-  return (
-    <div className="flex flex-col h-full p-4 gap-4">
-      <div className="flex items-center justify-between">
-        <h2 className="font-semibold text-lg">Sessions</h2>
-        <Button
-          variant="default"
-          size="sm"
-          className="h-7 gap-1"
-          onClick={handleCreate}
-          disabled={creating}
-        >
-          <Plus className="w-4 h-4" />
-          New
+  if (collapsed) {
+    return (
+      <div className="flex h-full flex-col items-center gap-3 p-2">
+        <Button type="button" variant="ghost" size="icon" onClick={onToggleCollapsed} aria-label="Expand Sessions">
+          <PanelLeftOpen className="h-4 w-4" />
         </Button>
+        <Button type="button" variant="ghost" size="icon" onClick={handleCreate} disabled={creating} aria-label="New Session">
+          <Plus className="h-4 w-4" />
+        </Button>
+        <div className="mt-2 flex flex-col gap-2">
+          {projects.map((project) => (
+            <button
+              key={project.uuid}
+              type="button"
+              onClick={() => onSelectProject(project.uuid)}
+              className={`rounded border p-2 ${activeProject === project.uuid ? "border-indigo-200 bg-indigo-50" : "border-transparent hover:bg-slate-50"}`}
+              aria-label={project.name}
+            >
+              <MessageSquare className="h-4 w-4 text-slate-500" />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col gap-4 p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Sessions</h2>
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="ghost" size="icon" onClick={onToggleCollapsed} aria-label="Collapse Sessions">
+            <PanelLeftClose className="h-4 w-4" />
+          </Button>
+          <Button variant="default" size="sm" className="h-7 gap-1" onClick={handleCreate} disabled={creating}>
+            <Plus className="h-4 w-4" />
+            New
+          </Button>
+        </div>
       </div>
       <ScrollArea className="flex-1">
         <div className="flex flex-col gap-2">
           {projects.length === 0 && (
-            <div className="text-sm text-slate-400 text-center py-4">
+            <div className="py-4 text-center text-sm text-slate-400">
               No sessions yet.
               <br />
               Start chatting to create one.
@@ -110,26 +158,19 @@ export function LeftSidebar({ activeProject, onSelectProject, refresh }: LeftSid
             <div
               key={p.uuid}
               onClick={() => onSelectProject(p.uuid)}
-              className={`p-2 rounded border cursor-pointer flex justify-between items-center ${
-                activeProject === p.uuid
-                  ? "bg-indigo-50 border-indigo-200"
-                  : "hover:bg-slate-50"
+              className={`flex cursor-pointer items-center justify-between rounded border p-2 ${
+                activeProject === p.uuid ? "border-indigo-200 bg-indigo-50" : "hover:bg-slate-50"
               }`}
             >
               <div className="min-w-0 flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-slate-400 shrink-0" />
+                <MessageSquare className="h-4 w-4 shrink-0 text-slate-400" />
                 <div className="min-w-0">
-                  <div className="font-medium truncate text-sm">{p.name}</div>
+                  <div className="truncate text-sm font-medium">{p.name}</div>
                   <div className="text-xs text-slate-500">{p.status}</div>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 shrink-0"
-                onClick={(e) => handleDelete(p.uuid, e)}
-              >
-                <Trash2 className="w-4 h-4" />
+              <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={(e) => handleDelete(p.uuid, e)}>
+                <Trash2 className="h-4 w-4" />
               </Button>
             </div>
           ))}

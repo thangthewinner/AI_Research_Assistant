@@ -1,6 +1,32 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const API_TIMEOUT = 30000;
 
+export interface ChatAttachment {
+  id?: string;
+  name: string;
+  content_type?: string;
+  size_bytes?: number;
+  path?: string;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+  attachments?: ChatAttachment[];
+}
+
+export interface ProjectDetail {
+  messages?: ChatMessage[];
+}
+
+export interface ChatStreamParams {
+  agentKey: string;
+  message: string;
+  projectUuid: string | null;
+  attachments?: File[];
+  signal?: AbortSignal;
+}
+
 async function apiFetch(path: string, options?: RequestInit) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT);
@@ -38,7 +64,7 @@ export async function deleteProject(uuid: string) {
   return res.json();
 }
 
-export async function fetchProject(uuid: string) {
+export async function fetchProject(uuid: string): Promise<ProjectDetail> {
   const res = await apiFetch(`/api/projects/${uuid}`);
   return res.json();
 }
@@ -76,22 +102,26 @@ export async function updateSettings(settings: Record<string, unknown>) {
   return res.json();
 }
 
-export async function* streamChat(
-  agentKey: string,
-  message: string,
-  projectUuid: string | null,
-  mode: "ask" | "plan" | "execute" = "execute",
-  signal?: AbortSignal
-) {
+export async function* streamChat({
+  agentKey,
+  message,
+  projectUuid,
+  attachments = [],
+  signal,
+}: ChatStreamParams) {
+  const body = new FormData();
+  body.append("agent_key", agentKey);
+  body.append("message", message);
+  if (projectUuid) {
+    body.append("project_uuid", projectUuid);
+  }
+  for (const attachment of attachments) {
+    body.append("attachments", attachment);
+  }
+
   const response = await fetch(`${API_BASE}/api/chat`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      agent_key: agentKey,
-      message,
-      project_uuid: projectUuid,
-      mode,
-    }),
+    body,
     signal,
   });
 
