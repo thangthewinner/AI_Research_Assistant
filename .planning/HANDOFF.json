@@ -1,71 +1,97 @@
 {
   "version": "1.0",
-  "timestamp": "2026-04-30T05:44:49.941Z",
+  "timestamp": "2026-04-30T09:42:03Z",
   "phase": null,
   "phase_name": null,
   "phase_dir": null,
-  "plan": null,
-  "task": 1,
-  "total_tasks": 2,
+  "plan": 1,
+  "task": 4,
+  "total_tasks": 4,
   "status": "paused",
   "completed_tasks": [
     {
       "id": 1,
-      "name": "Write approved system analysis design spec",
+      "name": "Add the routing layer",
       "status": "done",
-      "progress": "Spec written and self-reviewed at docs/superpowers/specs/2026-04-30-ai-agent-app-system-analysis-design.md"
+      "progress": "Created app/agents/router.py and tests/agents/test_router.py with explicit override, direct-answer, research routing, and data-analysis routing coverage."
     },
     {
       "id": 2,
-      "name": "Draft and refine full system analysis",
+      "name": "Convert the backend runtime from mode-driven to routing-driven",
       "status": "done",
-      "progress": "Analysis written and refined with parallel survey findings at docs/superpowers/specs/2026-04-30-ai-agent-app-system-analysis.md"
+      "progress": "Removed mode branching from orchestrator/state/chat contract, deleted plan_agent.py, reused ask_agent as the direct-answer handler, and fixed the empty-agent regression so plain chat no longer defaults to ask."
+    },
+    {
+      "id": 3,
+      "name": "Verify the frontend contract is mode-less",
+      "status": "done",
+      "progress": "Reviewed frontend request builders and chat panel tests; no product-code change was needed because the frontend contract was already aligned."
+    },
+    {
+      "id": 4,
+      "name": "Clean up the pipeline contract and persistence follow-up",
+      "status": "done",
+      "progress": "Removed mode from pipeline steps, updated API tests, and fixed assistant message persistence so stored agent_name matches the routed/normalized execution target."
     }
   ],
   "remaining_tasks": [
     {
-      "id": 3,
-      "name": "Turn analysis into recommendations or executive summary",
+      "id": 5,
+      "name": "Investigate unrelated deep survey integration assertion mismatch",
       "status": "not_started"
     }
   ],
   "blockers": [
     {
-      "description": "The repository has many unrelated in-progress code changes from earlier frontend/backend work, so this pause only captures the new analysis and handoff artifacts from this session.",
+      "description": "The repository contains many unrelated in-progress backend/frontend changes and local database files, so the current git diff is broader than the agent-driven runtime work completed in this session.",
       "type": "technical",
-      "workaround": "When resuming, limit attention to docs/superpowers/specs/2026-04-30-ai-agent-app-system-analysis*.md and the refreshed .planning handoff files unless the user explicitly returns to the code changes."
-    }
-  ],
-  "human_actions_pending": [
+      "workaround": "When resuming, scope review to the runtime files called out in the handoff and avoid treating the full dirty tree as part of the runtime task unless the user explicitly asks for that cleanup."
+    },
     {
-      "action": "Choose the next direction from the completed analysis",
-      "context": "The analysis phase is complete. The next step is either a short Vietnamese executive summary or a new recommendation/proposal phase based on the analysis.",
-      "blocking": true
+      "description": "One pre-existing test mismatch remains outside the runtime scope: tests/agents/test_deep_survey_integration.py still expects 'Survey complete' while current output contains '# Survey Results...'.",
+      "type": "technical",
+      "workaround": "Treat it as a separate follow-up task instead of reopening the completed runtime implementation."
     }
   ],
+  "human_actions_pending": [],
   "decisions": [
     {
-      "decision": "Keep this effort descriptive rather than prescriptive.",
-      "rationale": "The user explicitly wanted to understand how the system works before seeing recommendations.",
-      "phase": "analysis"
+      "decision": "Replace ask/plan/execute with routing outcomes direct_answer vs agent_route.",
+      "rationale": "This preserves explicit @agent control while simplifying the product and runtime model around actual execution targets instead of user-facing modes.",
+      "phase": "runtime"
     },
     {
-      "decision": "Structure the analysis as system map → operational lifecycle → four lenses per stage → reference comparison.",
-      "rationale": "The user approved the hybrid map + lifecycle framing at operational-deep-dive depth.",
-      "phase": "analysis"
+      "decision": "Keep the router thin and heuristic-based in the first pass.",
+      "rationale": "The design called for a small pre-dispatch selector rather than a second workflow engine."
     },
     {
-      "decision": "Use docs/references only after the current system is explained.",
-      "rationale": "The references were meant to illuminate agentic design patterns, not to drive premature redesign.",
-      "phase": "analysis"
+      "decision": "Reuse ask_agent.run as a direct-answer handler instead of keeping ask as a registered mode/agent.",
+      "rationale": "The direct-answer behavior still exists, but it is now a routing target inside the unified runtime rather than a public control concept.",
+      "phase": "runtime"
+    },
+    {
+      "decision": "Persist assistant replies with the routed/normalized agent_name, not the raw request agent key.",
+      "rationale": "Auto-routed requests can execute under a different agent than the incoming payload suggests, so persistence must reflect the actual execution target.",
+      "phase": "runtime"
     }
   ],
   "uncommitted_files": [
-    ".planning/.continue-here.md",
+    "app/agents/__init__.py",
+    "app/agents/ask_agent.py",
+    "app/agents/orchestrator.py",
+    "app/agents/state.py",
+    "app/api/routers/chat.py",
+    "app/agents/router.py",
+    "app/agents/plan_agent.py",
+    "tests/agents/test_router.py",
+    "tests/api/test_chat.py",
+    "tests/middleware/test_middleware_chain.py",
+    "tests/agents/test_code_mapper.py",
+    "tests/agents/test_paper_reader.py",
+    "tests/agents/test_deep_survey_integration.py",
     ".planning/HANDOFF.json",
-    "docs/superpowers/specs/2026-04-30-ai-agent-app-system-analysis-design.md",
-    "docs/superpowers/specs/2026-04-30-ai-agent-app-system-analysis.md"
+    ".planning/.continue-here.md"
   ],
-  "next_action": "Resume by reading the design spec first, then the completed analysis, and ask the user whether they want a concise Vietnamese summary or a recommendation phase derived from the analysis.",
-  "context_notes": "This session completed the analysis track only. No implementation should start automatically on resume. Parallel surveys were used to sharpen the final write-up, especially around runtime branching, stream behavior, upload handling, HITL timing, and comparison patterns from reference repos."
+  "next_action": "Resume by reading .planning/.continue-here.md, then verify the runtime files listed there, and only after that decide with the user whether to tackle the unrelated deep-survey integration mismatch or continue broader cleanup.",
+  "context_notes": "The planned agent-driven runtime implementation is complete, including the post-review persistence metadata fix. The important caution on resume is to distinguish the finished runtime work from the many unrelated dirty files already present in the repository."
 }
