@@ -1,123 +1,75 @@
 {
   "version": "1.0",
-  "timestamp": "2026-05-02T04:37:33.560723+00:00",
+  "timestamp": "2026-05-02T08:37:28.332Z",
   "phase": "review",
-  "phase_name": "public_release_audit_and_code_review",
+  "phase_name": "stabilization_execution",
   "phase_dir": null,
-  "plan": null,
-  "task": 6,
-  "total_tasks": 6,
+  "plan": 1,
+  "task": 2,
+  "total_tasks": 4,
   "status": "paused",
   "completed_tasks": [
     {
       "id": 1,
-      "name": "Design release audit shape",
+      "name": "Slice A — runtime artifact and .gitignore hygiene",
       "status": "done",
-      "progress": "Completed brainstorming flow for audit scope and wrote approved design spec to docs/superpowers/specs/2026-05-02-public-release-audit-design.md. Audit contract locked: Phase A hard public-release gate, Phase B architecture teardown, nine scoring lenses, inspect-only boundaries."
+      "commit": "eb659ba"
     },
     {
       "id": 2,
-      "name": "Run public-release readiness audit",
-      "status": "done",
-      "progress": "Inspected repo hygiene, packaging, docs, runtime artifacts, backend/frontend architecture, tests, and reference projects. Initial verdict: NOT READY due to broken .gitignore/repo hygiene, tracked local DB artifacts, docs drift, mid-refactor architecture, and weak public-trust test posture."
-    },
-    {
-      "id": 3,
-      "name": "Produce ranked publish checklist",
-      "status": "done",
-      "progress": "User chose ranked checklist format. Produced priority-ordered publish work plus file-by-file action recommendations."
-    },
-    {
-      "id": 4,
-      "name": "Redirect scope from docs to code review",
-      "status": "done",
-      "progress": "User explicitly deprioritized CONTRIBUTING/docs work and asked for repo code review instead: backend, frontend, tests, and whole-repo public-readiness."
-    },
-    {
-      "id": 5,
-      "name": "Run parallel code review tracks",
-      "status": "done",
-      "progress": "Completed four read-only review tracks and merged findings. Final code-level verdict: repository still not public-ready even after future hygiene/docs cleanup; primary issues are incomplete agent migration, stale surfaces, brittle backend tests, runtime artifact tracking, and frontend SSE/state fragility."
+      "name": "Slice B — agent migration scan",
+      "status": "in_progress",
+      "progress": "Scanned package layout and imports in .worktrees/slice-a-runtime-hygiene. No obvious remaining imports to deleted flat modules. Main remaining issue is implicit import-time registration via app/agents/__init__.py plus bottom-of-file registry.register(...) side effects."
     }
   ],
   "remaining_tasks": [
     {
-      "id": 6,
-      "name": "Turn findings into execution plan and begin stabilization work",
+      "id": 2,
+      "name": "Slice B — choose and implement registration architecture cleanup",
+      "status": "not_started"
+    },
+    {
+      "id": 3,
+      "name": "Slice C — backend test isolation and live-test split",
+      "status": "not_started"
+    },
+    {
+      "id": 4,
+      "name": "Slice D — frontend SSE and state-boundary hardening",
       "status": "not_started"
     }
   ],
   "blockers": [
     {
-      "description": "No execution plan has been written from final review findings yet.",
-      "type": "process",
-      "workaround": "Resume with implementation planning focused on codebase stabilization before OSS docs."
-    },
-    {
-      "description": "Working tree is heavily dirty with many unrelated refactor changes, deleted legacy agent files, and tracked runtime DB artifacts.",
+      "description": "Current session context is near exhaustion, so deeper Slice B implementation was intentionally stopped at natural boundary after scan.",
       "type": "technical",
-      "workaround": "Scope next work carefully and avoid mixing stabilization with unrelated cleanup; treat current tree as real release-candidate state."
+      "workaround": "Resume with fresh context and continue only Slice B."
     }
   ],
   "human_actions_pending": [],
   "decisions": [
     {
-      "decision": "Use brutal public-release gate instead of soft advisory review.",
-      "rationale": "User wanted blunt verdict on whether repo is ready to publish publicly for multiple audiences."
+      "decision": "Preserved dirty refactor baseline before continuing stabilization work.",
+      "rationale": "Initial clean worktree was stale versus current local refactor. Created baseline commit eb659ba before recreating Slice A worktree.",
+      "phase": "review"
     },
     {
-      "decision": "Compare repo against reference projects and judge actual dirty-tree snapshot.",
-      "rationale": "Release trust depends on current observable repo condition, not idealized future cleanup."
+      "decision": "Kept Slice A intentionally narrow: only ignore/untrack runtime DB artifacts.",
+      "rationale": "Avoid mixing repo hygiene with broader import-time DB lifecycle refactor."
     },
     {
-      "decision": "Prioritize code review over OSS packaging docs once user redirected scope.",
-      "rationale": "User explicitly said repo code review mattered more than CONTRIBUTING.md."
-    },
-    {
-      "decision": "Treat frontend as strongest layer but insufficient to offset backend/runtime/test weaknesses.",
-      "rationale": "Frontend tests and shell are relatively coherent, but public release trust breaks on backend migration/test/runtime hygiene."
+      "decision": "Reframed Slice B from path cleanup to registry architecture cleanup.",
+      "rationale": "Migration path names are mostly consistent now; real remaining weakness is implicit side-effect registration model."
     }
   ],
   "uncommitted_files": [
-    ".gitignore",
-    ".planning/.continue-here.md",
-    ".planning/HANDOFF.json",
-    "app/agents/__init__.py",
-    "app/api/main.py",
-    "app/api/routers/__init__.py",
-    "app/api/routers/chat.py",
-    "app/api/routers/lessons.py",
-    "app/api/routers/workspace.py",
-    "app/core/__init__.py",
-    "app/core/checkpoint.py",
-    "app/core/workspace.py",
-    "app/core/runtime_events.py",
-    "app/middleware/base.py",
-    "app/middleware/chain.py",
-    "app/middleware/cost_tracking_middleware.py",
-    "app/middleware/error_recovery_middleware.py",
-    "app/middleware/logging_middleware.py",
-    "app/middleware/output_validation_middleware.py",
-    "frontend/package.json",
-    "frontend/package-lock.json",
-    "frontend/src/app/page.tsx",
-    "frontend/src/components/chat/ChatComposer.tsx",
-    "frontend/src/components/chat/ChatPanel.tsx",
-    "frontend/src/components/layout/ResizableColumns.tsx",
-    "frontend/src/components/workspace/FilePreviewSurface.tsx",
-    "frontend/src/components/workspace/ProcessLogPanel.tsx",
-    "frontend/src/components/workspace/ReaderPane.tsx",
-    "frontend/src/components/workspace/WorkspacePanel.tsx",
-    "frontend/src/components/workspace/api.ts",
-    "frontend/src/components/workspace/model.ts",
-    "frontend/src/lib/api.ts",
-    "tests/api/test_chat.py",
-    "tests/api/test_workspace.py",
-    "tests/agents/test_deep_survey_integration.py",
-    "workspaces/data.db",
-    "workspaces/data.db-wal",
-    "workspaces/data.db-shm"
+    "main: workspaces/data.db",
+    "main: workspaces/data.db-wal",
+    "main: workspaces/data.db-shm",
+    "main: frontend/workspaces/",
+    "worktree .worktrees/slice-a-runtime-hygiene: .gitignore",
+    "worktree .worktrees/slice-a-runtime-hygiene: workspaces/data.db (staged deletion)"
   ],
-  "next_action": "Resume by converting audit/code-review findings into concrete stabilization plan: finish agent package migration and remove stale surfaces, isolate backend tests from live providers/shared state, stop tracking runtime DB artifacts, then harden frontend SSE/state boundaries.",
-  "context_notes": "Most important outcome: repo needs architecture stabilization and trust restoration, not merely OSS docs. Current code review found frontend strongest, backend promising but mid-migration, tests weakest for public trust, and repo hygiene not yet safe for publication."
+  "next_action": "Resume in .worktrees/slice-a-runtime-hygiene. Start by reading app/agents/__init__.py and app/agents/runtime/registry.py, then choose one direction for Slice B: explicit registration bootstrap or isolated side-effect registration module. Implement only that cleanup slice before moving to Slice C.",
+  "context_notes": "Slice A succeeded: runtime DB file no longer tracked in worktree and ignore rules cover local tool/runtime artifacts. Slice B scan showed package migration itself is mostly done; architecture smell now centered on registry side effects and implicit package import behavior."
 }
