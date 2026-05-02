@@ -1,5 +1,9 @@
+import type { RuntimeLogEntry } from "@/components/workspace/model";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const API_TIMEOUT = 30000;
+
+export const API_ORIGIN = API_BASE;
 
 export interface ChatAttachment {
   id?: string;
@@ -27,13 +31,51 @@ export interface ChatStreamParams {
   signal?: AbortSignal;
 }
 
-async function apiFetch(path: string, options?: RequestInit) {
+export type StreamEventData =
+  | RuntimeLogEntry
+  | { type: "result"; text: string; timestamp?: string; agent?: string; step?: string; metadata?: Record<string, unknown> }
+  | { type: "project_created"; uuid: string; name: string }
+  | { type: "step_start" | "step_complete"; step_name: string; step_number: number; total_steps: number }
+  | { type: "step_error"; step_name: string; step_number: number; total_steps: number; error: string }
+  | { type: "cost"; data: Record<string, unknown> }
+  | { type: "pipeline"; data: Record<string, unknown> };
+
+export interface ChatStreamEvent {
+  eventType: string;
+  data: StreamEventData;
+}
+
+function withTimeoutSignal(signal?: AbortSignal | null) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT);
+
+  if (!signal) {
+    return { signal: controller.signal, cleanup: () => clearTimeout(timeoutId) };
+  }
+
+  if (signal.aborted) {
+    controller.abort(signal.reason);
+    return { signal: controller.signal, cleanup: () => clearTimeout(timeoutId) };
+  }
+
+  const abortFromCaller = () => controller.abort(signal.reason);
+  signal.addEventListener("abort", abortFromCaller, { once: true });
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timeoutId);
+      signal.removeEventListener("abort", abortFromCaller);
+    },
+  };
+}
+
+async function apiFetch(path: string, options?: RequestInit) {
+  const { signal, cleanup } = withTimeoutSignal(options?.signal);
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       ...options,
-      signal: controller.signal,
+      signal,
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "Unknown error");
@@ -41,12 +83,12 @@ async function apiFetch(path: string, options?: RequestInit) {
     }
     return res;
   } finally {
-    clearTimeout(timeoutId);
+    cleanup();
   }
 }
 
-export async function fetchProjects() {
-  const res = await apiFetch("/api/projects");
+export async function fetchProjects(options?: RequestInit) {
+  const res = await apiFetch("/api/projects", options);
   return res.json();
 }
 
@@ -78,6 +120,23 @@ export async function fetchFile(uuid: string, path: string) {
   const encoded = encodeURIComponent(path);
   const res = await apiFetch(`/api/projects/${uuid}/files/${encoded}`);
   return res.json();
+}
+
+export async function uploadFile(uuid: string, file: File, directory = "user_data") {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("directory", directory);
+
+  const res = await apiFetch(`/api/projects/${uuid}/files/upload`, {
+    method: "POST",
+    body,
+  });
+  return res.json();
+}
+
+export function fileAssetUrl(uuid: string, path: string) {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return `${API_BASE}/api/projects/${uuid}/files/${encoded}/content`;
 }
 
 export async function deleteFile(uuid: string, path: string) {
@@ -161,7 +220,7 @@ export async function* streamChat({
           }
           if (dataLine) {
             try {
-              yield { eventType, data: JSON.parse(dataLine) } as { eventType: string; data: Record<string, unknown> };
+              yield { eventType, data: JSON.parse(dataLine) } as ChatStreamEvent;
             } catch {
               // Malformed JSON, skip
             }

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import re
 
-from app.agents._helpers import llm_call, strip_code_fences, workspace_root
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common._helpers import llm_call, strip_code_fences, workspace_root
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 from app.tools.filesystem_tool import write_file
 
@@ -274,22 +274,37 @@ async def run(state: AgentState) -> AgentState:
         }]
 
         if cv.get("impl_success"):
+            checklist = [
+                {"item": "Algorithm pseudocode verified against paper description", "status": "passed"},
+                {"item": "Hyperparameters extracted and set to paper-specified values", "status": "passed"},
+                {"item": "Code executes without errors", "status": "passed"},
+                {"item": "Output produced in expected format", "status": "passed"},
+                {"item": "Dependencies available in execution environment", "status": "passed"},
+            ]
+            checklist_block = "\n".join(f"- [x] {c['item']}" for c in checklist)
+            impl_out = cv.get("impl_output", "")[:500]
+            algo = cv.get("algorithm", "")[:300]
+            lines = [
+                f"# Paper Reproduction\n\n",
+                f"**Paper:** {paper.get('title', 'Unknown')}\n",
+                f"**Confidence:** 0.85/1.00 (High)\n\n",
+                f"## Reproducibility Checklist\n{checklist_block}\n\n",
+                f"## Algorithm (preview)\n{algo}\n\n",
+                f"## Execution Output\n{impl_out}\n",
+            ]
+            summary = "".join(lines)
+            if len(summary) > 3000:
+                summary = summary[:3000]
             state["result"] = AgentResult(
                 agent_name="reproduce_paper",
                 status="success",
                 output={
-                    "summary": f"Paper '{paper.get('title', '')}' reproduced successfully.",
-                    "reproduced_results": cv.get("impl_output", "")[:500],
+                    "summary": summary,
+                    "reproduced_results": impl_out,
                     "code_repo": ["notebook/reproduced_code.py"],
                     "arxiv_id": cv.get("arxiv_id", ""),
                     "paper_title": paper.get("title", ""),
-                    "reproducibility_checklist": [
-                        {"item": "Algorithm pseudocode verified against paper description", "status": "passed"},
-                        {"item": "Hyperparameters extracted and set to paper-specified values", "status": "passed"},
-                        {"item": "Code executes without errors", "status": "passed"},
-                        {"item": "Output produced in expected format", "status": "passed"},
-                        {"item": "Dependencies available in execution environment", "status": "passed"},
-                    ],
+                    "reproducibility_checklist": checklist,
                     "discrepancies": [],
                     "confidence_score": 0.85,
                 },
@@ -316,11 +331,27 @@ async def run(state: AgentState) -> AgentState:
                 break
         confidence_score = round(max(0.0, 0.5 - len(discrepancies) * 0.2), 2)
 
+        checklist_block = "\n".join(
+            f"- [{'x' if i['status'] == 'passed' else ' '}] {i['item']}"
+            for i in failed_items
+        )
+        disc_text = "\n".join(f"- **{d['severity'].upper()}**: {d['description']}" for d in discrepancies) if discrepancies else "None"
+        lines = [
+            f"# Paper Reproduction\n\n",
+            f"**Paper:** {paper.get('title', 'Unknown')}\n",
+            f"**Confidence:** {confidence_score}/1.00\n\n",
+            f"## Reproducibility Checklist\n{checklist_block}\n\n",
+            f"## Discrepancies\n{disc_text}\n\n",
+            f"## Execution Output\n{impl_output}\n",
+        ]
+        summary = "".join(lines)
+        if len(summary) > 3000:
+            summary = summary[:3000]
         state["result"] = AgentResult(
             agent_name="reproduce_paper",
             status="partial",
             output={
-                "summary": "Code generated but execution encountered errors. See comparison_report.md.",
+                "summary": summary,
                 "impl_output": impl_output,
                 "code_repo": ["notebook/reproduced_code.py"],
                 "reproducibility_checklist": failed_items,

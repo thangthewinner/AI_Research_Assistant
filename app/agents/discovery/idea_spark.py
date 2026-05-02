@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import re
 
-from app.agents._helpers import llm_call, workspace_root
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common._helpers import llm_call, workspace_root
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 
 

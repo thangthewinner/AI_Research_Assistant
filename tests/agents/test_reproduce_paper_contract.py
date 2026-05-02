@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.reproduce_paper import run
+from app.agents.execution.reproduce_paper import run
 
 
 def _base_state() -> dict:
@@ -48,12 +48,12 @@ async def test_contract_agent_result_structure_success(monkeypatch):
             },
         }
 
-    monkeypatch.setattr("app.agents.reproduce_paper._parse_paper", _parse)
-    monkeypatch.setattr("app.agents.reproduce_paper._index_paper", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._extract_algorithm", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._setup_env", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._implement_code", _impl)
-    monkeypatch.setattr("app.agents.reproduce_paper._write_files", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._parse_paper", _parse)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._index_paper", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._extract_algorithm", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._setup_env", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._implement_code", _impl)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._write_files", _noop)
 
     out = await run(_base_state())
     result = out["result"]
@@ -103,12 +103,12 @@ async def test_contract_agent_result_structure_partial(monkeypatch):
             },
         }
 
-    monkeypatch.setattr("app.agents.reproduce_paper._parse_paper", _parse)
-    monkeypatch.setattr("app.agents.reproduce_paper._index_paper", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._extract_algorithm", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._setup_env", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._implement_code", _impl)
-    monkeypatch.setattr("app.agents.reproduce_paper._write_files", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._parse_paper", _parse)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._index_paper", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._extract_algorithm", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._setup_env", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._implement_code", _impl)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._write_files", _noop)
 
     out = await run(_base_state())
     result = out["result"]
@@ -143,12 +143,12 @@ async def test_contract_agent_result_structure_failed(monkeypatch):
     async def _impl(s):
         raise RuntimeError("simulated crash")
 
-    monkeypatch.setattr("app.agents.reproduce_paper._parse_paper", _parse)
-    monkeypatch.setattr("app.agents.reproduce_paper._index_paper", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._extract_algorithm", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._setup_env", _noop)
-    monkeypatch.setattr("app.agents.reproduce_paper._implement_code", _impl)
-    monkeypatch.setattr("app.agents.reproduce_paper._write_files", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._parse_paper", _parse)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._index_paper", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._extract_algorithm", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._setup_env", _noop)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._implement_code", _impl)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._write_files", _noop)
 
     out = await run(_base_state())
     result = out["result"]

@@ -1,97 +1,123 @@
 {
   "version": "1.0",
-  "timestamp": "2026-04-30T09:42:03Z",
-  "phase": null,
-  "phase_name": null,
+  "timestamp": "2026-05-02T04:37:33.560723+00:00",
+  "phase": "review",
+  "phase_name": "public_release_audit_and_code_review",
   "phase_dir": null,
-  "plan": 1,
-  "task": 4,
-  "total_tasks": 4,
+  "plan": null,
+  "task": 6,
+  "total_tasks": 6,
   "status": "paused",
   "completed_tasks": [
     {
       "id": 1,
-      "name": "Add the routing layer",
+      "name": "Design release audit shape",
       "status": "done",
-      "progress": "Created app/agents/router.py and tests/agents/test_router.py with explicit override, direct-answer, research routing, and data-analysis routing coverage."
+      "progress": "Completed brainstorming flow for audit scope and wrote approved design spec to docs/superpowers/specs/2026-05-02-public-release-audit-design.md. Audit contract locked: Phase A hard public-release gate, Phase B architecture teardown, nine scoring lenses, inspect-only boundaries."
     },
     {
       "id": 2,
-      "name": "Convert the backend runtime from mode-driven to routing-driven",
+      "name": "Run public-release readiness audit",
       "status": "done",
-      "progress": "Removed mode branching from orchestrator/state/chat contract, deleted plan_agent.py, reused ask_agent as the direct-answer handler, and fixed the empty-agent regression so plain chat no longer defaults to ask."
+      "progress": "Inspected repo hygiene, packaging, docs, runtime artifacts, backend/frontend architecture, tests, and reference projects. Initial verdict: NOT READY due to broken .gitignore/repo hygiene, tracked local DB artifacts, docs drift, mid-refactor architecture, and weak public-trust test posture."
     },
     {
       "id": 3,
-      "name": "Verify the frontend contract is mode-less",
+      "name": "Produce ranked publish checklist",
       "status": "done",
-      "progress": "Reviewed frontend request builders and chat panel tests; no product-code change was needed because the frontend contract was already aligned."
+      "progress": "User chose ranked checklist format. Produced priority-ordered publish work plus file-by-file action recommendations."
     },
     {
       "id": 4,
-      "name": "Clean up the pipeline contract and persistence follow-up",
+      "name": "Redirect scope from docs to code review",
       "status": "done",
-      "progress": "Removed mode from pipeline steps, updated API tests, and fixed assistant message persistence so stored agent_name matches the routed/normalized execution target."
+      "progress": "User explicitly deprioritized CONTRIBUTING/docs work and asked for repo code review instead: backend, frontend, tests, and whole-repo public-readiness."
+    },
+    {
+      "id": 5,
+      "name": "Run parallel code review tracks",
+      "status": "done",
+      "progress": "Completed four read-only review tracks and merged findings. Final code-level verdict: repository still not public-ready even after future hygiene/docs cleanup; primary issues are incomplete agent migration, stale surfaces, brittle backend tests, runtime artifact tracking, and frontend SSE/state fragility."
     }
   ],
   "remaining_tasks": [
     {
-      "id": 5,
-      "name": "Investigate unrelated deep survey integration assertion mismatch",
+      "id": 6,
+      "name": "Turn findings into execution plan and begin stabilization work",
       "status": "not_started"
     }
   ],
   "blockers": [
     {
-      "description": "The repository contains many unrelated in-progress backend/frontend changes and local database files, so the current git diff is broader than the agent-driven runtime work completed in this session.",
-      "type": "technical",
-      "workaround": "When resuming, scope review to the runtime files called out in the handoff and avoid treating the full dirty tree as part of the runtime task unless the user explicitly asks for that cleanup."
+      "description": "No execution plan has been written from final review findings yet.",
+      "type": "process",
+      "workaround": "Resume with implementation planning focused on codebase stabilization before OSS docs."
     },
     {
-      "description": "One pre-existing test mismatch remains outside the runtime scope: tests/agents/test_deep_survey_integration.py still expects 'Survey complete' while current output contains '# Survey Results...'.",
+      "description": "Working tree is heavily dirty with many unrelated refactor changes, deleted legacy agent files, and tracked runtime DB artifacts.",
       "type": "technical",
-      "workaround": "Treat it as a separate follow-up task instead of reopening the completed runtime implementation."
+      "workaround": "Scope next work carefully and avoid mixing stabilization with unrelated cleanup; treat current tree as real release-candidate state."
     }
   ],
   "human_actions_pending": [],
   "decisions": [
     {
-      "decision": "Replace ask/plan/execute with routing outcomes direct_answer vs agent_route.",
-      "rationale": "This preserves explicit @agent control while simplifying the product and runtime model around actual execution targets instead of user-facing modes.",
-      "phase": "runtime"
+      "decision": "Use brutal public-release gate instead of soft advisory review.",
+      "rationale": "User wanted blunt verdict on whether repo is ready to publish publicly for multiple audiences."
     },
     {
-      "decision": "Keep the router thin and heuristic-based in the first pass.",
-      "rationale": "The design called for a small pre-dispatch selector rather than a second workflow engine."
+      "decision": "Compare repo against reference projects and judge actual dirty-tree snapshot.",
+      "rationale": "Release trust depends on current observable repo condition, not idealized future cleanup."
     },
     {
-      "decision": "Reuse ask_agent.run as a direct-answer handler instead of keeping ask as a registered mode/agent.",
-      "rationale": "The direct-answer behavior still exists, but it is now a routing target inside the unified runtime rather than a public control concept.",
-      "phase": "runtime"
+      "decision": "Prioritize code review over OSS packaging docs once user redirected scope.",
+      "rationale": "User explicitly said repo code review mattered more than CONTRIBUTING.md."
     },
     {
-      "decision": "Persist assistant replies with the routed/normalized agent_name, not the raw request agent key.",
-      "rationale": "Auto-routed requests can execute under a different agent than the incoming payload suggests, so persistence must reflect the actual execution target.",
-      "phase": "runtime"
+      "decision": "Treat frontend as strongest layer but insufficient to offset backend/runtime/test weaknesses.",
+      "rationale": "Frontend tests and shell are relatively coherent, but public release trust breaks on backend migration/test/runtime hygiene."
     }
   ],
   "uncommitted_files": [
-    "app/agents/__init__.py",
-    "app/agents/ask_agent.py",
-    "app/agents/orchestrator.py",
-    "app/agents/state.py",
-    "app/api/routers/chat.py",
-    "app/agents/router.py",
-    "app/agents/plan_agent.py",
-    "tests/agents/test_router.py",
-    "tests/api/test_chat.py",
-    "tests/middleware/test_middleware_chain.py",
-    "tests/agents/test_code_mapper.py",
-    "tests/agents/test_paper_reader.py",
-    "tests/agents/test_deep_survey_integration.py",
+    ".gitignore",
+    ".planning/.continue-here.md",
     ".planning/HANDOFF.json",
-    ".planning/.continue-here.md"
+    "app/agents/__init__.py",
+    "app/api/main.py",
+    "app/api/routers/__init__.py",
+    "app/api/routers/chat.py",
+    "app/api/routers/lessons.py",
+    "app/api/routers/workspace.py",
+    "app/core/__init__.py",
+    "app/core/checkpoint.py",
+    "app/core/workspace.py",
+    "app/core/runtime_events.py",
+    "app/middleware/base.py",
+    "app/middleware/chain.py",
+    "app/middleware/cost_tracking_middleware.py",
+    "app/middleware/error_recovery_middleware.py",
+    "app/middleware/logging_middleware.py",
+    "app/middleware/output_validation_middleware.py",
+    "frontend/package.json",
+    "frontend/package-lock.json",
+    "frontend/src/app/page.tsx",
+    "frontend/src/components/chat/ChatComposer.tsx",
+    "frontend/src/components/chat/ChatPanel.tsx",
+    "frontend/src/components/layout/ResizableColumns.tsx",
+    "frontend/src/components/workspace/FilePreviewSurface.tsx",
+    "frontend/src/components/workspace/ProcessLogPanel.tsx",
+    "frontend/src/components/workspace/ReaderPane.tsx",
+    "frontend/src/components/workspace/WorkspacePanel.tsx",
+    "frontend/src/components/workspace/api.ts",
+    "frontend/src/components/workspace/model.ts",
+    "frontend/src/lib/api.ts",
+    "tests/api/test_chat.py",
+    "tests/api/test_workspace.py",
+    "tests/agents/test_deep_survey_integration.py",
+    "workspaces/data.db",
+    "workspaces/data.db-wal",
+    "workspaces/data.db-shm"
   ],
-  "next_action": "Resume by reading .planning/.continue-here.md, then verify the runtime files listed there, and only after that decide with the user whether to tackle the unrelated deep-survey integration mismatch or continue broader cleanup.",
-  "context_notes": "The planned agent-driven runtime implementation is complete, including the post-review persistence metadata fix. The important caution on resume is to distinguish the finished runtime work from the many unrelated dirty files already present in the repository."
+  "next_action": "Resume by converting audit/code-review findings into concrete stabilization plan: finish agent package migration and remove stale surfaces, isolate backend tests from live providers/shared state, stop tracking runtime DB artifacts, then harden frontend SSE/state boundaries.",
+  "context_notes": "Most important outcome: repo needs architecture stabilization and trust restoration, not merely OSS docs. Current code review found frontend strongest, backend promising but mid-migration, tests weakest for public trust, and repo hygiene not yet safe for publication."
 }

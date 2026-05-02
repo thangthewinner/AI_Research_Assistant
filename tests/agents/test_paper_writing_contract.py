@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.paper_writing import run
+from app.agents.writing.paper_writing import run
 
 
 def _base_state(**overrides) -> dict:
@@ -66,39 +66,37 @@ async def _mock_load_inputs(state):
 @pytest.mark.asyncio
 async def test_contract_success(monkeypatch):
     monkeypatch.setattr(
-        "app.agents.paper_writing._load_inputs", _mock_load_inputs
+        "app.agents.writing.paper_writing._load_inputs", _mock_load_inputs
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._write_section_node", _mock_state
+        "app.agents.writing.paper_writing._write_section_node", _mock_state
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing.query_paper_memory",
+        "app.agents.writing.paper_writing.query_paper_memory",
         lambda *a, **kw: "",
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._build_paper_summary", lambda s: "summary"
+        "app.agents.writing.paper_writing._build_paper_summary", lambda s: "summary"
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._assemble_latex", _mock_state
+        "app.agents.writing.paper_writing._assemble_latex", _mock_state
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._compile_pdf", _compile_success
+        "app.agents.writing.paper_writing._compile_pdf", _compile_success
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing.format_refs", lambda r: ""
+        "app.agents.writing.paper_writing.format_refs", lambda r: ""
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing.extract_key_results", lambda r: ""
+        "app.agents.writing.paper_writing.extract_key_results", lambda r: ""
     )
 
     out = await run(_base_state())
     result = out["result"]
     assert result["agent_name"] == "paper_writing"
     assert result["status"] == "success"
-    assert (
-        result["output"]["summary"]
-        == "Paper written and PDF compiled successfully."
-    )
+    assert "Paper Generated" in result["output"]["summary"]
+    assert "PDF compiled" in result["output"]["summary"]
     assert "latex_sections" in result["output"]
     assert "pdf_path" in result["output"]
     assert isinstance(result["files"], list)
@@ -109,29 +107,29 @@ async def test_contract_success(monkeypatch):
 @pytest.mark.asyncio
 async def test_contract_partial(monkeypatch):
     monkeypatch.setattr(
-        "app.agents.paper_writing._load_inputs", _mock_load_inputs
+        "app.agents.writing.paper_writing._load_inputs", _mock_load_inputs
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._write_section_node", _mock_state
+        "app.agents.writing.paper_writing._write_section_node", _mock_state
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing.query_paper_memory",
+        "app.agents.writing.paper_writing.query_paper_memory",
         lambda *a, **kw: "",
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._build_paper_summary", lambda s: "summary"
+        "app.agents.writing.paper_writing._build_paper_summary", lambda s: "summary"
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._assemble_latex", _mock_state
+        "app.agents.writing.paper_writing._assemble_latex", _mock_state
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing._compile_pdf", _compile_fail
+        "app.agents.writing.paper_writing._compile_pdf", _compile_fail
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing.format_refs", lambda r: ""
+        "app.agents.writing.paper_writing.format_refs", lambda r: ""
     )
     monkeypatch.setattr(
-        "app.agents.paper_writing.extract_key_results", lambda r: ""
+        "app.agents.writing.paper_writing.extract_key_results", lambda r: ""
     )
 
     out = await run(_base_state())
@@ -149,7 +147,7 @@ async def test_contract_failed(monkeypatch):
         msg = "something went wrong"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr("app.agents.paper_writing._load_inputs", _fail)
+    monkeypatch.setattr("app.agents.writing.paper_writing._load_inputs", _fail)
 
     out = await run(_base_state())
     result = out["result"]

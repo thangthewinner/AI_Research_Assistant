@@ -5,11 +5,11 @@ import Home from "./page";
 const loadWorkspaceFilesMock = vi.fn().mockResolvedValue([]);
 const loadPreviewableFileMock = vi.fn();
 const openFileMock = vi.fn();
+const resizableColumnsPropsMock = vi.fn();
 
 vi.mock("@/components/workspace/api", () => ({
   loadWorkspaceFiles: (...args: unknown[]) => loadWorkspaceFilesMock(...args),
   loadPreviewableFile: (...args: unknown[]) => loadPreviewableFileMock(...args),
-  toPreviewKind: () => "text",
 }));
 
 vi.mock("@/components/workspace/useWorkspaceState", () => ({
@@ -34,28 +34,81 @@ vi.mock("@/components/layout/LeftSidebar", () => ({
   ),
 }));
 
+vi.mock("@/components/layout/ResizableColumns", () => ({
+  ResizableColumns: (props: {
+    chatWidth: number;
+    readerWidth: number;
+    workspaceWidth: number;
+    onResize: (nextWidths: { chatWidth: number; readerWidth: number; workspaceWidth: number }) => void;
+    children: React.ReactNode[];
+  }) => {
+    resizableColumnsPropsMock(props);
+    return (
+      <div data-testid="resizable-columns">
+        <button
+          type="button"
+          onClick={() =>
+            props.onResize({
+              chatWidth: 1.45,
+              readerWidth: 1.05,
+              workspaceWidth: 0.7,
+            })
+          }
+        >
+          Resize columns
+        </button>
+        {props.children}
+      </div>
+    );
+  },
+}));
+
 vi.mock("@/components/chat/ChatPanel", () => ({
-  ChatPanel: ({
-    onSelectProject,
-    onOpenAttachment,
-    onMessageSent,
-  }: {
-    onSelectProject: (uuid: string | null) => void;
-    onOpenAttachment: (path: string) => void;
-    onMessageSent: () => void;
-  }) => (
-    <div data-testid="chat-panel">
-      <button type="button" onClick={() => onSelectProject("project-1")}>
-        Select project
-      </button>
-      <button type="button" onClick={() => onOpenAttachment("user_data/paper.pdf")}>
-        Open attachment
-      </button>
-      <button type="button" onClick={onMessageSent}>
-        Message sent
-      </button>
-    </div>
-  ),
+      ChatPanel: ({
+        onSelectProject,
+        onOpenAttachment,
+        onMessageSent,
+        onLog,
+      }: {
+        onSelectProject: (uuid: string | null) => void;
+        onOpenAttachment: (path: string) => void;
+        onMessageSent: () => void;
+        onLog: (entry: {
+          type: "log";
+          kind: "operate";
+          title: string;
+          detail: string;
+          text: string;
+          timestamp: string;
+        }) => void;
+      }) => (
+        <div data-testid="chat-panel">
+          <button type="button" onClick={() => onSelectProject("project-1")}>
+            Select project
+          </button>
+          <button type="button" onClick={() => onOpenAttachment("user_data/paper.pdf")}>
+            Open attachment
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onLog({
+                type: "log",
+                kind: "operate",
+                title: "Loaded runtime context",
+                detail: "Workspace is ready.",
+                text: "Loaded runtime context — Workspace is ready.",
+                timestamp: "2026-05-01T00:00:00Z",
+              })
+            }
+          >
+            Append log
+          </button>
+          <button type="button" onClick={onMessageSent}>
+            Message sent
+          </button>
+        </div>
+      ),
 }));
 
 vi.mock("@/components/workspace/WorkspacePanel", () => ({
@@ -87,7 +140,9 @@ describe("Home", () => {
   });
 
   it("opens reader tabs from chat attachments", async () => {
-    loadWorkspaceFilesMock.mockResolvedValue([{ name: "paper.pdf", path: "user_data/paper.pdf", size: 1234, ext: ".pdf" }]);
+    loadWorkspaceFilesMock.mockResolvedValue([
+      { name: "paper.pdf", path: "user_data/paper.pdf", size: 1234, ext: ".pdf", previewKind: "pdf" },
+    ]);
 
     render(<Home />);
     fireEvent.click(screen.getByRole("button", { name: "Select project" }));
@@ -103,7 +158,7 @@ describe("Home", () => {
       kind: "file",
       path: "user_data/paper.pdf",
       name: "paper.pdf",
-      previewKind: "text",
+      previewKind: "pdf",
     });
   });
 
@@ -123,4 +178,37 @@ describe("Home", () => {
       expect(loadWorkspaceFilesMock.mock.calls.length).toBeGreaterThan(callsBeforeSend);
     });
   });
+
+  it("keeps the reader and workspace sections stretched to full height", () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    const { container } = render(<Home />);
+
+    const sections = container.querySelectorAll("section");
+    expect(sections[0]).toHaveClass("h-full");
+    expect(sections[1]).toHaveClass("h-full");
+  });
+
+  it("updates all three column widths when the resizable layout reports a drag", () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    render(<Home />);
+
+    expect(resizableColumnsPropsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        chatWidth: 1.2,
+        readerWidth: 1.1,
+        workspaceWidth: 0.9,
+      })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Resize columns" }));
+
+    expect(resizableColumnsPropsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        chatWidth: 1.45,
+        readerWidth: 1.05,
+        workspaceWidth: 0.7,
+      })
+    );
+  });
 });
+

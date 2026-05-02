@@ -1,11 +1,11 @@
 import { ReaderPane } from "./ReaderPane";
-import type { PreviewableFile, ReaderTab } from "./model";
+import type { PreviewableFile, ReaderTab, RuntimeLogEntry } from "./model";
 
 interface WorkspacePanelProps {
   tabs: ReaderTab[];
   activeTabId: string | null;
   previewFile: PreviewableFile | null;
-  logs: string[];
+  logs: RuntimeLogEntry[];
   onActivateTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
 }

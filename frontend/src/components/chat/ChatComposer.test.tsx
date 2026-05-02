@@ -105,4 +105,45 @@ describe("ChatComposer", () => {
       });
     });
   });
+
+  it("shows agent options immediately when pressing the Mention button", async () => {
+    render(
+      <ChatComposer
+        streaming={false}
+        pendingAttachments={[]}
+        onPendingAttachmentsChange={vi.fn()}
+        onSend={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /mention/i }));
+    });
+
+    expect(screen.getByRole("button", { name: /@deep-survey/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /@paper-writing/i })).toBeInTheDocument();
+  });
+
+  it("keeps Mention before Upload files in the toolbar", () => {
+    render(
+      <ChatComposer
+        streaming={false}
+        pendingAttachments={[]}
+        onPendingAttachmentsChange={vi.fn()}
+        onSend={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const uploadButton = screen.getByRole("button", { name: /upload files/i });
+    const mentionButton = screen.getByRole("button", { name: /mention/i });
+
+    const toolbar = uploadButton.parentElement;
+    if (!toolbar) {
+      throw new Error("Expected composer toolbar");
+    }
+
+    expect(Array.from(toolbar.children).indexOf(mentionButton)).toBeLessThan(
+      Array.from(toolbar.children).indexOf(uploadButton)
+    );
+  });
 });

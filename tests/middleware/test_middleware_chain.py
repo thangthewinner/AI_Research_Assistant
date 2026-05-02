@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.agents.state import AgentState
-from app.agents.base import case_resolved, case_not_resolved
+from app.agents.runtime.state import AgentState
+from app.agents.common.base import case_resolved, case_not_resolved
 from app.middleware.base import AgentMiddleware
 from app.middleware.chain import MiddlewareChain
 from app.middleware.logging_middleware import LoggingMiddleware
@@ -29,7 +29,6 @@ def base_state() -> AgentState:
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
-        "mode": "execute",
         "token_log": [],
     }
 
@@ -238,13 +237,13 @@ class TestFullIntegration:
         assert "step_cost" in result["context_variables"]
 
     async def test_orchestrator_dispatch_wrapper(self, base_state):
-        from app.agents.orchestrator import dispatch_agent
+        from app.agents.runtime.orchestrator import dispatch_agent
 
         chain = MiddlewareChain([
             OutputValidationMiddleware(),
         ])
 
-        with patch("app.agents.orchestrator.get_agent") as mock_get_agent:
+        with patch("app.agents.runtime.orchestrator.get_agent") as mock_get_agent:
             mock_agent = AsyncMock(return_value=case_resolved(base_state, "OK", []))
             mock_get_agent.return_value = mock_agent
 

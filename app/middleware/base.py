@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from app.agents.state import AgentState
+from app.agents.runtime.state import AgentState
 
 
 class AgentMiddleware:

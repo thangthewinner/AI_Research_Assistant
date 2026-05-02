@@ -18,7 +18,7 @@ describe("ChatPanel", () => {
     streamChatMock.mockImplementation(async function* () {});
   });
 
-  it("removes mode controls and the execute-plan action", async () => {
+  it("removes legacy routing controls from the composer", async () => {
     render(
       <ChatPanel
         activeProject={"project-1"}
@@ -40,6 +40,26 @@ describe("ChatPanel", () => {
     expect(screen.queryByRole("option", { name: "Ask" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Plan" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Execute" })).not.toBeInTheDocument();
+  });
+
+  it("shows a visible upload files action in the composer", async () => {
+    render(
+      <ChatPanel
+        activeProject={"project-1"}
+        onSelectProject={vi.fn()}
+        onProjectCreated={vi.fn()}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(fetchProjectMock).toHaveBeenCalledWith("project-1");
+    });
+
+    expect(screen.getByRole("button", { name: /upload files/i })).toBeInTheDocument();
   });
 
   it("streams chat without a mode argument and sends pending attachments", async () => {
@@ -90,6 +110,64 @@ describe("ChatPanel", () => {
     expect(streamChatMock.mock.calls[0]).toHaveLength(1);
     expect(onClearLogs).toHaveBeenCalledTimes(1);
     expect(onMessageSent).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards structured runtime logs to the workspace panel", async () => {
+    const onLog = vi.fn();
+    streamChatMock.mockImplementation(async function* () {
+      yield {
+        eventType: "log",
+        data: {
+          type: "log",
+          kind: "operate",
+          title: "Loaded runtime context",
+          detail: "Workspace, project state, and supporting context are ready for execution.",
+          text: "Loaded runtime context — Workspace, project state, and supporting context are ready for execution.",
+          timestamp: "2026-05-01T00:00:00Z",
+          agent: "deep_survey",
+          step: "load_context",
+          step_number: 2,
+          total_steps: 4,
+        },
+      };
+      yield { eventType: "result", data: { type: "result", text: "done" } };
+    });
+
+    const { container } = render(
+      <ChatPanel
+        activeProject={"project-1"}
+        onSelectProject={vi.fn()}
+        onProjectCreated={vi.fn()}
+        onLog={onLog}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    const editor = container.querySelector('[contenteditable="true"]');
+    if (!(editor instanceof HTMLDivElement)) {
+      throw new Error("Expected editable chat composer");
+    }
+
+    editor.textContent = "hello world";
+    fireEvent.input(editor);
+    fireEvent.click(screen.getByRole("button", { name: /send message/i }));
+
+    await waitFor(() => {
+      expect(onLog).toHaveBeenCalledWith({
+        type: "log",
+        kind: "operate",
+        title: "Loaded runtime context",
+        detail: "Workspace, project state, and supporting context are ready for execution.",
+        text: "Loaded runtime context — Workspace, project state, and supporting context are ready for execution.",
+        timestamp: "2026-05-01T00:00:00Z",
+        agent: "deep_survey",
+        step: "load_context",
+        step_number: 2,
+        total_steps: 4,
+      });
+    });
   });
 
   it("opens committed attachments with their workspace path", async () => {

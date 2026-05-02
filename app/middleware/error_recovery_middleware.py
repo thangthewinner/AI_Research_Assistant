@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 
 import litellm
 
-from app.agents.state import AgentState
-from app.agents.base import case_partial, case_not_resolved
-from app.agents.lesson_store import Lesson, LessonStore
+from app.agents.runtime.state import AgentState
+from app.agents.common.base import case_partial, case_not_resolved
+from app.agents.common.lesson_store import Lesson, LessonStore
 from app.middleware.base import AgentMiddleware
 
 RETRYABLE_EXCEPTIONS: tuple[type[Exception], ...] = (

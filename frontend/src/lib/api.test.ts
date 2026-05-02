@@ -1,5 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { streamChat } from "./api";
+import { fetchProjects, streamChat, type ChatStreamEvent } from "./api";
+
+describe("fetchProjects", () => {
+  it("forwards caller abort signals to fetch", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal?.aborted).toBe(false);
+
+      controller.abort("caller-aborted");
+
+      expect(init?.signal?.aborted).toBe(true);
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchProjects({ signal: controller.signal } as never);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("streamChat", () => {
   beforeEach(() => {
@@ -26,7 +50,7 @@ describe("streamChat", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const attachment = new File(["hello"], "notes.txt", { type: "text/plain" });
-    const events: Array<{ eventType: string; data: Record<string, unknown> }> = [];
+    const events: ChatStreamEvent[] = [];
 
     for await (const event of streamChat({
       agentKey: "@deep-survey",
@@ -49,7 +73,55 @@ describe("streamChat", () => {
     expect(body.get("agent_key")).toBe("@deep-survey");
     expect(body.get("message")).toBe("summarize this");
     expect(body.get("project_uuid")).toBe("project-1");
-    expect(body.get("mode")).toBeNull();
     expect(body.getAll("attachments")).toHaveLength(1);
+  });
+
+  it("parses structured runtime log events", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: vi
+            .fn()
+            .mockResolvedValueOnce({
+              done: false,
+              value: new TextEncoder().encode(
+                'event: log\ndata:{"type":"log","kind":"analyze","title":"Parsed request intent","detail":"The system identified the request type.","text":"Parsed request intent — The system identified the request type.","timestamp":"2026-05-01T00:00:00Z","agent":"deep_survey","step":"parse_intent","step_number":1,"total_steps":4}\n\n'
+              ),
+            })
+            .mockResolvedValueOnce({ done: true, value: undefined }),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }),
+      },
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: ChatStreamEvent[] = [];
+    for await (const event of streamChat({
+      agentKey: "deep_survey",
+      message: "hello",
+      projectUuid: "project-1",
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toEqual([
+      {
+        eventType: "log",
+        data: {
+          type: "log",
+          kind: "analyze",
+          title: "Parsed request intent",
+          detail: "The system identified the request type.",
+          text: "Parsed request intent — The system identified the request type.",
+          timestamp: "2026-05-01T00:00:00Z",
+          agent: "deep_survey",
+          step: "parse_intent",
+          step_number: 1,
+          total_steps: 4,
+        },
+      },
+    ]);
   });
 });

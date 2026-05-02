@@ -27,11 +27,160 @@ def test_health(client: TestClient) -> None:
 
 
 @patch("app.api.routers.chat.run_agent")
+def test_chat_stream_calls_backend_without_mode(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "stub result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Stream Chat", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "agent_key": "deep_survey",
+            "message": "quantum computing",
+            "project_uuid": project_uuid,
+        },
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "deep_survey",
+        "quantum computing",
+        project_uuid,
+        "./workspaces",
+    )
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_keeps_empty_agent_key_for_plain_chat(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "stub result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Plain Chat", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "agent_key": "",
+            "message": "What is overfitting?",
+            "project_uuid": project_uuid,
+        },
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "",
+        "What is overfitting?",
+        project_uuid,
+        "./workspaces",
+    )
+
+
+@patch("app.api.routers.chat.run_pipeline")
+def test_pipeline_stream_builds_steps_without_mode(mock_run_pipeline, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "pipeline ok"})
+
+    mock_run_pipeline.return_value = mock_generator()
+
+    response = client.post(
+        "/api/chat/pipeline",
+        json={
+            "project_uuid": client.post("/api/projects", json={"name": "Pipeline", "topic": "Test"}).json()["uuid"],
+            "steps": [
+                {"agent_key": "deep_survey", "message": "survey graph transformers"},
+                {"agent_key": "paper_writing", "message": "write summary"},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    steps = mock_run_pipeline.call_args.args[1]
+    assert [(step.agent_name, step.task_input) for step in steps] == [
+        ("deep_survey", "survey graph transformers"),
+        ("paper_writing", "write summary"),
+    ]
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_persists_routed_agent_name_for_assistant_message(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "survey result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Persist Routed Agent", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "agent_key": "",
+            "message": "Please survey recent papers on graph transformers",
+            "project_uuid": project_uuid,
+        },
+    )
+
+    assert response.status_code == 200
+
+    db = get_db()
+    assistant_row = db.execute(
+        "SELECT content, agent_name FROM messages WHERE project_uuid=? AND role='assistant' ORDER BY rowid DESC LIMIT 1",
+        (project_uuid,),
+    ).fetchone()
+    db.close()
+
+    assert assistant_row is not None
+    assert assistant_row["content"] == "survey result"
+    assert assistant_row["agent_name"] == "deep_survey"
+
+
+@patch("app.api.routers.chat.run_agent")
 def test_chat_stream(mock_run_agent, client: TestClient) -> None:
     async def mock_generator():
-        yield json.dumps({"type": "log", "text": "⟳ Starting @deep_survey (mode: execute)..."})
-        yield json.dumps({"type": "log", "text": "⟳ Step: parse_intent"})
-        yield json.dumps({"type": "log", "text": "✓ deep_survey success"})
+        yield json.dumps(
+            {
+                "type": "log",
+                "kind": "operate",
+                "title": "Starting agent run",
+                "detail": "Preparing @deep_survey for execution.",
+                "text": "Starting agent run — Preparing @deep_survey for execution.",
+                "timestamp": "2026-05-01T00:00:00Z",
+                "agent": "deep_survey",
+                "step": "start",
+                "step_number": 0,
+                "total_steps": 4,
+            }
+        )
+        yield json.dumps(
+            {
+                "type": "log",
+                "kind": "analyze",
+                "title": "Parsed request intent",
+                "detail": "The system identified the request type and selected the execution path.",
+                "text": "Parsed request intent — The system identified the request type and selected the execution path.",
+                "timestamp": "2026-05-01T00:00:00Z",
+                "agent": "deep_survey",
+                "step": "parse_intent",
+                "step_number": 1,
+                "total_steps": 4,
+            }
+        )
         yield json.dumps({"type": "result", "text": "stub result"})
 
     mock_run_agent.return_value = mock_generator()
@@ -53,8 +202,9 @@ def test_chat_stream(mock_run_agent, client: TestClient) -> None:
     assert response.status_code == 200
     assert "text/event-stream" in response.headers["content-type"]
     body = response.text
-    assert "Starting @deep_survey" in body
-    assert "parse_intent" in body
+    assert '"kind": "operate"' in body
+    assert '"title": "Parsed request intent"' in body
+    assert '"step": "parse_intent"' in body
 
 
 @patch("app.api.routers.chat.run_agent")
@@ -86,7 +236,7 @@ def test_chat_stream_error(mock_run_agent, client: TestClient) -> None:
 
 
 @patch("app.api.routers.chat.run_agent")
-def test_chat_stream_accepts_attachment_only_message(mock_run_agent, client: TestClient) -> None:
+def test_chat_stream_accepts_attachment_only_message_with_empty_agent_key(mock_run_agent, client: TestClient) -> None:
     async def mock_generator():
         yield json.dumps({"type": "result", "text": "stub result"})
 
@@ -101,10 +251,9 @@ def test_chat_stream_accepts_attachment_only_message(mock_run_agent, client: Tes
     response = client.post(
         "/api/chat",
         data={
-            "agent_key": "deep_survey",
+            "agent_key": "",
             "message": "",
             "project_uuid": project_uuid,
-            "mode": "ask",
         },
         files=[
             ("attachments", ("notes.txt", io.BytesIO(b"hello attachment"), "text/plain")),
@@ -113,6 +262,12 @@ def test_chat_stream_accepts_attachment_only_message(mock_run_agent, client: Tes
 
     assert response.status_code == 200
     assert "text/event-stream" in response.headers["content-type"]
+    assert mock_run_agent.call_args.args == (
+        "",
+        "",
+        project_uuid,
+        "./workspaces",
+    )
 
 
 @patch("app.api.routers.chat.run_agent")
@@ -134,7 +289,6 @@ def test_chat_stream_rejects_oversize_attachment(mock_run_agent, client: TestCli
             "agent_key": "deep_survey",
             "message": "hello",
             "project_uuid": project_uuid,
-            "mode": "ask",
         },
         files=[
             (
@@ -167,7 +321,6 @@ def test_chat_stream_persists_attachment_metadata_and_file(mock_run_agent, clien
             "agent_key": "deep_survey",
             "message": "see attachment",
             "project_uuid": project_uuid,
-            "mode": "ask",
         },
         files=[
             ("attachments", ("paper.pdf", io.BytesIO(b"%PDF-1.4\nmock"), "application/pdf")),
@@ -226,7 +379,6 @@ def test_chat_stream_uses_unique_name_for_colliding_attachment(mock_run_agent, c
             "agent_key": "deep_survey",
             "message": "first file",
             "project_uuid": project_uuid,
-            "mode": "ask",
         },
         files=[
             ("attachments", ("paper.pdf", io.BytesIO(b"first"), "application/pdf")),
@@ -240,7 +392,6 @@ def test_chat_stream_uses_unique_name_for_colliding_attachment(mock_run_agent, c
             "agent_key": "deep_survey",
             "message": "second file",
             "project_uuid": project_uuid,
-            "mode": "ask",
         },
         files=[
             ("attachments", ("paper.pdf", io.BytesIO(b"second"), "application/pdf")),
@@ -306,7 +457,6 @@ def test_chat_stream_does_not_write_file_when_message_persist_fails(mock_run_age
                 "agent_key": "deep_survey",
                 "message": "see attachment",
                 "project_uuid": project_uuid,
-                "mode": "ask",
             },
             files=[
                 ("attachments", ("paper.pdf", io.BytesIO(b"%PDF-1.4\nmock"), "application/pdf")),

@@ -3,7 +3,7 @@ import os
 import yaml
 from functools import lru_cache
 
-PROMPTS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts")
+PROMPTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "prompts")
 
 
 @lru_cache(maxsize=32)

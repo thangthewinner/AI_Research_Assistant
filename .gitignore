@@ -66,3 +66,11 @@ archive/
 .opencode/
 
 .sisyphus/
+
+.worktrees/
+
+graphify-out/
+
+graphify-out-app/
+
+node_modules/

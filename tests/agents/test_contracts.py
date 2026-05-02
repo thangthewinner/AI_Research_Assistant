@@ -1,6 +1,6 @@
 from __future__ import annotations
 import pytest
-from app.agents.contracts import AgentResult, validate_agent_result
+from app.agents.common.contracts import AgentResult, validate_agent_result
 
 
 def test_valid_agent_result():

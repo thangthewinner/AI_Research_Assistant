@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.idea_spark import run
+from app.agents.discovery.idea_spark import run
 
 
 def _base_state() -> dict:
@@ -60,13 +60,13 @@ async def test_idea_spark_success_flow(monkeypatch):
     async def _passthrough(s):
         return s
 
-    monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
-    monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _gaps)
-    monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _ideas)
-    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._novelty_check", _novelty)
-    monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._load_survey", _load)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._analyze_gaps", _gaps)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_ideas", _ideas)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._score_novelty", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._novelty_check", _novelty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._write_files", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -84,13 +84,13 @@ async def test_idea_spark_empty_ideas_fallback(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
-    monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _empty)
-    monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _empty)
-    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _empty)
-    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _empty)
-    monkeypatch.setattr("app.agents.idea_spark._novelty_check", _empty)
-    monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._load_survey", _load)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._analyze_gaps", _empty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_ideas", _empty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_competing_hypotheses", _empty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._score_novelty", _empty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._novelty_check", _empty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._write_files", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -121,13 +121,13 @@ async def test_idea_spark_none_title_fallback(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
-    monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._novelty_check", _novelty)
-    monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._load_survey", _load)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._analyze_gaps", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_ideas", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._score_novelty", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._novelty_check", _novelty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._write_files", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"

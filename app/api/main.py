@@ -4,6 +4,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routers import chat, lessons, projects, settings, workspace
+from app.core.database import init_db
+
+init_db()
 
 app = FastAPI(title="AI Research Assistant API", version="1.0.0")
 

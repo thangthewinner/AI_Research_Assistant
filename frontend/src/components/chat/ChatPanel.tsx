@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, Loader2, User } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { fetchProject, streamChat, type ChatAttachment, type ChatMessage } from "@/lib/api";
+import type { RuntimeLogEntry } from "@/components/workspace/model";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatComposer } from "./ChatComposer";
@@ -13,7 +14,7 @@ interface ChatPanelProps {
   activeProject: string | null;
   onSelectProject: (uuid: string) => void;
   onProjectCreated: () => void;
-  onLog: (text: string) => void;
+  onLog: (entry: RuntimeLogEntry) => void;
   onClearLogs: () => void;
   onOpenAttachment: (path: string) => void;
   onMessageSent: () => void;
@@ -104,8 +105,8 @@ export function ChatPanel({
           continue;
         }
 
-        if (eventType === "log" && (data as { type?: string; text?: string }).type === "log") {
-          onLog((data as { text: string }).text);
+        if (eventType === "log" && (data as { type?: string }).type === "log") {
+          onLog(data as RuntimeLogEntry);
           continue;
         }
 

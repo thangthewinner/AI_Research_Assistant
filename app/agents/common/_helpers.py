@@ -6,7 +6,14 @@ import re
 import litellm
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 
-from app.agents.state import AgentState, TokenUsage
+from app.agents.runtime.state import AgentState, TokenUsage
+
+try:
+    from langdetect import detect as _langdetect_detect  # noqa: PLC2701
+    _LANGDETECT_AVAILABLE = True
+except ImportError:
+    _langdetect_detect = None  # type: ignore[assignment]
+    _LANGDETECT_AVAILABLE = False
 
 MODEL_PRICES: dict[str, dict[str, float]] = {
     "openai/gpt-4o": {"prompt": 2.50 / 1_000_000, "completion": 10.00 / 1_000_000},
@@ -27,7 +34,7 @@ def _estimate_cost(prompt_tokens: int, completion_tokens: int, model: str) -> fl
 
 
 def workspace_root(workspace_path: str) -> str:
-    return os.path.dirname(os.path.dirname(workspace_path))
+    return os.path.dirname(workspace_path)
 
 
 def strip_code_fences(code: str) -> str:
@@ -78,12 +85,20 @@ def _retry_decorator():
 async def llm_call(model: str, system: str, user: str, messages: list[dict] | None = None, *, state: AgentState | None = None) -> str | None:
     from litellm import acompletion  # type: ignore[import-untyped]
 
+    lang = None
+    if state is not None:
+        lang = state.get("context_variables", {}).get("detected_language")
+    lang_instruction = f"\nRespond in the user's language ({lang})." if lang and lang != "en" else ""
+
     @_retry_decorator()
     async def _call():
-        _messages = messages if messages is not None else [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ]
+        if messages is not None:
+            _messages = [{"role": m["role"], "content": m["content"] + lang_instruction if m["role"] == "system" and lang_instruction else m["content"]} for m in messages]
+        else:
+            _messages = [
+                {"role": "system", "content": system + lang_instruction},
+                {"role": "user", "content": user},
+            ]
         resp = await acompletion(
             model=model,
             messages=_messages,

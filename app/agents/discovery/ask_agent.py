@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from app.agents._helpers import llm_call
-from app.agents.base import case_not_resolved, case_resolved
-from app.agents.state import AgentState
+from app.agents.common._helpers import llm_call
+from app.agents.common.base import case_not_resolved, case_resolved
+from app.agents.runtime.state import AgentState
+from app.agents.runtime import registry
 from app.core.config import get_settings
 
 try:
@@ -78,6 +79,4 @@ async def run(state: AgentState) -> AgentState:
         return case_not_resolved(state, f"Ask agent failed: {exc}")
 
 
-from app.agents import registry  # noqa: E402
-
-registry.register("ask", run)
+registry.register("ask_agent", run)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Callable, Awaitable
-from app.agents.state import AgentState
+from app.agents.runtime.state import AgentState
 
 _registry: dict[str, Callable[[AgentState], Awaitable[AgentState]]] = {}
 

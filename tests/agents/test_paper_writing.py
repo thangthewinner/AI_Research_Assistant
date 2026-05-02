@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.paper_writing import _assemble_latex
+from app.agents.writing.paper_writing import _assemble_latex
 
 
 @pytest.mark.asyncio

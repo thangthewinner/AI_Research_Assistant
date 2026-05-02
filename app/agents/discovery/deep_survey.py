@@ -6,14 +6,14 @@ import os
 import re
 from pathlib import Path
 
-from app.agents._helpers import (
+from app.agents.common._helpers import (
     llm_call,
     strip_code_fences,
     workspace_root,
 )
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 
 
@@ -186,7 +186,7 @@ async def _extract_math_llm(text: str, state: AgentState) -> list[str]:
         "Return format: {\"formulas\": [\"formula1\", \"formula2\", ...]}"
     )
     try:
-        from app.agents._helpers import llm_call
+        from app.agents.common._helpers import llm_call
         result = await llm_call(
             settings.llm_model_fast,
             "You are a math extraction assistant.",
@@ -236,7 +236,7 @@ async def _atomic_breakdown(state: AgentState) -> AgentState:
 
 
 async def _synthesize(state: AgentState) -> AgentState:
-    from app.agents import code_mapper, paper_reader
+    from app.agents.discovery import code_mapper, paper_reader
 
     settings = get_settings()
     concepts: list[str] = state["context_variables"].get("atomic_concepts", [state["project_topic"]])
@@ -380,15 +380,42 @@ async def run(state: AgentState) -> AgentState:
             },
         }
         state = await _verify_citations(state)
-        state = await _atomic_breakdown(state)
+        try:
+            state = await _atomic_breakdown(state)
+        except Exception:
+            state = {
+                **state,
+                "context_variables": {
+                    **state["context_variables"],
+                    "atomic_concepts": [state["project_topic"]],
+                },
+            }
         state = await _synthesize(state)
         state = await _write_files(state)
 
+        cv = state["context_variables"]
+        survey_summary = cv.get("survey_summary", "")
+        deduped = cv.get("deduped_papers", [])
+        top_papers = deduped[:5]
+        verified = len([p for p in deduped if p.get("verified")])
+        lines = [
+            f"# Survey Results\n",
+            f"**Papers Found:** {len(deduped)}  |  **Verified:** {verified}\n",
+            f"\n## Key Findings\n{survey_summary[:2000]}\n",
+            f"\n## Top Papers\n",
+        ]
+        for p in top_papers:
+            title = p.get("title", "Unknown")
+            arxiv = p.get("arxiv_id", "")
+            lines.append(f"- **{title}**" + (f" (`{arxiv}`)" if arxiv else ""))
+        summary = "".join(lines)
+        if len(summary) > 3000:
+            summary = summary[:3000]
         result = AgentResult(
             agent_name="deep_survey",
             status="success",
             output={
-                "summary": f"Survey complete: {len(papers)} papers found and indexed.",
+                "summary": summary,
             },
             files=[
                 "search_results/papers.json",

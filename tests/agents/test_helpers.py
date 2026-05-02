@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.agents._helpers import llm_call
+from app.agents.common._helpers import llm_call
 
 
 class FakeResponse:

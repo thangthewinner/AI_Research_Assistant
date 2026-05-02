@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.deep_survey import run
+from app.agents.discovery.deep_survey import run
 
 
 def _base_state() -> dict:
@@ -56,14 +56,14 @@ async def test_deep_survey_success_flow(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.deep_survey._plan_search", _plan)
-    monkeypatch.setattr("app.agents.deep_survey._parallel_search", _search)
-    monkeypatch.setattr("app.agents.deep_survey._index_papers", _index)
-    monkeypatch.setattr("app.agents.deep_survey._verify_citations", _verify)
-    monkeypatch.setattr("app.agents.deep_survey._synthesize", _synth)
-    monkeypatch.setattr("app.agents.deep_survey._write_files", _write)
+    monkeypatch.setattr("app.agents.discovery.deep_survey._plan_search", _plan)
+    monkeypatch.setattr("app.agents.discovery.deep_survey._parallel_search", _search)
+    monkeypatch.setattr("app.agents.discovery.deep_survey._index_papers", _index)
+    monkeypatch.setattr("app.agents.discovery.deep_survey._verify_citations", _verify)
+    monkeypatch.setattr("app.agents.discovery.deep_survey._synthesize", _synth)
+    monkeypatch.setattr("app.agents.discovery.deep_survey._write_files", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
-    assert "Survey complete" in out["result"]["output"]["summary"]
+    assert "Survey Results" in out["result"]["output"]["summary"]
     assert len(out["result"]["files"]) == 3

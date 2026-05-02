@@ -4,22 +4,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ResizableColumns } from "@/components/layout/ResizableColumns";
-import { loadPreviewableFile, loadWorkspaceFiles, toPreviewKind } from "@/components/workspace/api";
+import { fileNameFromPath, loadPreviewableFile, loadWorkspaceFiles } from "@/components/workspace/api";
 import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
 import { WorkspaceTreePanel } from "@/components/workspace/WorkspaceTreePanel";
-import type { PreviewableFile, ReaderFileTab, WorkspaceNode } from "@/components/workspace/model";
+import type { PreviewableFile, ReaderFileTab, RuntimeLogEntry, WorkspaceNode } from "@/components/workspace/model";
 import { useWorkspaceState } from "@/components/workspace/useWorkspaceState";
 
 export default function Home() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [projectRefresh, setProjectRefresh] = useState(0);
-  const [logs, setLogs] = useState<string[]>([]);
+  const [logs, setLogs] = useState<RuntimeLogEntry[]>([]);
   const [files, setFiles] = useState<WorkspaceNode[]>([]);
   const [previewFile, setPreviewFile] = useState<PreviewableFile | null>(null);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(false);
   const [chatWidth, setChatWidth] = useState(1.2);
   const [readerWidth, setReaderWidth] = useState(1.1);
-  const [workspaceWidth] = useState(0.9);
+  const [workspaceWidth, setWorkspaceWidth] = useState(0.9);
   const { state, openFile, activateTab, closeTab, selectNode, reset } = useWorkspaceState();
 
   const activeFileTab = state.tabs.find(
@@ -27,8 +27,8 @@ export default function Home() {
   );
   const activePath = activeFileTab?.path ?? null;
 
-  const appendLog = useCallback((text: string) => {
-    setLogs((prev) => [...prev, text]);
+  const appendLog = useCallback((entry: RuntimeLogEntry) => {
+    setLogs((prev) => [...prev, entry]);
   }, []);
 
   const clearLogs = useCallback(() => {
@@ -65,7 +65,7 @@ export default function Home() {
       .catch(() => {
         setPreviewFile({
           path: activePath,
-          name: activePath.split("/").pop() ?? activePath,
+          name: fileNameFromPath(activePath),
           previewKind: "unsupported",
           content: "",
           assetUrl: "",
@@ -89,7 +89,7 @@ export default function Home() {
       kind: "file",
       path: matched.path,
       name: matched.name,
-      previewKind: toPreviewKind(matched.path),
+      previewKind: matched.previewKind ?? "unsupported",
     });
   };
 
@@ -97,14 +97,14 @@ export default function Home() {
     setProjectRefresh((prev) => prev + 1);
   }, []);
 
-  const handleResize = (column: "chat" | "reader", nextWidth: number) => {
-    if (column === "chat") {
-      setChatWidth(nextWidth);
-      return;
-    }
-
-    setReaderWidth(nextWidth);
-  };
+  const handleResize = useCallback(
+    (nextWidths: { chatWidth: number; readerWidth: number; workspaceWidth: number }) => {
+      setChatWidth(nextWidths.chatWidth);
+      setReaderWidth(nextWidths.readerWidth);
+      setWorkspaceWidth(nextWidths.workspaceWidth);
+    },
+    []
+  );
 
   return (
     <div
@@ -139,7 +139,7 @@ export default function Home() {
           />
         </main>
 
-        <section className="min-w-0 min-h-0 p-4">
+        <section className="min-w-0 min-h-0 h-full p-4 flex flex-col">
           <WorkspacePanel
             tabs={state.tabs}
             activeTabId={state.activeTabId}
@@ -150,7 +150,7 @@ export default function Home() {
           />
         </section>
 
-        <section className="min-w-0 min-h-0 p-4">
+        <section className="min-w-0 min-h-0 h-full p-4 flex flex-col">
           <WorkspaceTreePanel
             files={activeProject ? files : []}
             selectedPath={state.selectedPath}

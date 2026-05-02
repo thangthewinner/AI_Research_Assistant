@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import text
 
 from app.agents import registry
-from app.agents.orchestrator import parse_intent, run_agent
+from app.agents.runtime.orchestrator import parse_intent, run_agent
+from app.agents.runtime.router import auto_route
+
+
+def _parse_chunks(chunks: list[str]) -> list[dict]:
+    return [json.loads(chunk) for chunk in chunks]
 
 
 def test_parse_intent_normalizes():
@@ -69,7 +76,10 @@ async def test_run_agent_success(test_db, project_uuid, clean_registry):
     async for c in run_agent("@deep-survey", "success-input", project_uuid):
         chunks.append(c)
 
-    assert any("success" in c for c in chunks)
+    events = _parse_chunks(chunks)
+
+    assert any(event.get("type") == "log" and event.get("kind") == "result" for event in events)
+    assert any(event.get("type") == "result" and event.get("text") == "done" for event in events)
 
     with test_db.connect() as conn:
         row = conn.execute(
@@ -113,7 +123,9 @@ async def test_run_agent_partial_no_gate(test_db, project_uuid, clean_registry):
     async for c in run_agent("data_analysis", "partial-input", project_uuid):
         chunks.append(c)
 
-    assert any("partial" in c for c in chunks)
+    events = _parse_chunks(chunks)
+
+    assert any(event.get("type") == "log" and event.get("kind") == "extract" for event in events)
 
     with test_db.connect() as conn:
         row = conn.execute(
@@ -168,10 +180,17 @@ async def test_run_agent_retry_then_success(test_db, project_uuid, clean_registr
     async for c in run_agent("idea_spark", "retry-input", project_uuid):
         chunks.append(c)
 
+    events = _parse_chunks(chunks)
+
     assert attempts["n"] == 3
-    assert any("retry 1" in c for c in chunks)
-    assert any("retry 2" in c for c in chunks)
-    assert any("success" in c for c in chunks)
+    retry_events = [
+        event for event in events
+        if event.get("type") == "log" and event.get("step") == "retry"
+    ]
+    assert len(retry_events) == 2
+    assert retry_events[0].get("metadata", {}).get("retry_count") == 1
+    assert retry_events[1].get("metadata", {}).get("retry_count") == 2
+    assert any(event.get("type") == "result" and event.get("text") == "done after retries" for event in events)
 
     with test_db.connect() as conn:
         row = conn.execute(
@@ -204,7 +223,9 @@ async def test_run_agent_exhausted_fail(test_db, project_uuid, clean_registry):
     async for c in run_agent("method_design", "fail-input", project_uuid):
         chunks.append(c)
 
-    assert any("failed" in c for c in chunks)
+    events = _parse_chunks(chunks)
+
+    assert any(event.get("type") == "log" and event.get("kind") == "fault" for event in events)
 
     with test_db.connect() as conn:
         row = conn.execute(
@@ -217,3 +238,36 @@ async def test_run_agent_exhausted_fail(test_db, project_uuid, clean_registry):
         assert row._mapping["status"] == "failed"
         assert row._mapping["result_type"] == "failed"
         assert row._mapping["error_message"] == "fatal"
+
+
+@pytest.mark.asyncio
+async def test_run_agent_uses_precomputed_routing(test_db, project_uuid, clean_registry, monkeypatch):
+    async def auto_answer(state):
+        return {
+            **state,
+            "result": {
+                "status": "success",
+                "output": {"summary": "direct"},
+                "files": [],
+                "error": None,
+            },
+        }
+
+    def unexpected_route_request(*args, **kwargs):
+        raise AssertionError("route_request should not be called when routing is precomputed")
+
+    registry.register("ask_agent", auto_answer)
+    monkeypatch.setattr("app.agents.runtime.orchestrator.route_request", unexpected_route_request)
+
+    chunks = []
+    async for c in run_agent(
+        "",
+        "What is overfitting?",
+        project_uuid,
+        extra_context={"routing": auto_route()},
+    ):
+        chunks.append(c)
+
+    events = _parse_chunks(chunks)
+
+    assert any(event.get("type") == "result" and event.get("text") == "direct" for event in events)

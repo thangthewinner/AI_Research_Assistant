@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.reproduce_paper import run
+from app.agents.execution.reproduce_paper import run
 
 
 def _base_state() -> dict:
@@ -55,12 +55,12 @@ async def test_reproduce_paper_success(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.reproduce_paper._parse_paper", _parse)
-    monkeypatch.setattr("app.agents.reproduce_paper._index_paper", _index)
-    monkeypatch.setattr("app.agents.reproduce_paper._extract_algorithm", _extract)
-    monkeypatch.setattr("app.agents.reproduce_paper._setup_env", _setup)
-    monkeypatch.setattr("app.agents.reproduce_paper._implement_code", _impl)
-    monkeypatch.setattr("app.agents.reproduce_paper._write_files", _write)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._parse_paper", _parse)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._index_paper", _index)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._extract_algorithm", _extract)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._implement_code", _impl)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._write_files", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -103,12 +103,12 @@ async def test_reproduce_paper_partial(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.reproduce_paper._parse_paper", _parse)
-    monkeypatch.setattr("app.agents.reproduce_paper._index_paper", _index)
-    monkeypatch.setattr("app.agents.reproduce_paper._extract_algorithm", _extract)
-    monkeypatch.setattr("app.agents.reproduce_paper._setup_env", _setup)
-    monkeypatch.setattr("app.agents.reproduce_paper._implement_code", _impl)
-    monkeypatch.setattr("app.agents.reproduce_paper._write_files", _write)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._parse_paper", _parse)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._index_paper", _index)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._extract_algorithm", _extract)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._implement_code", _impl)
+    monkeypatch.setattr("app.agents.execution.reproduce_paper._write_files", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "partial"

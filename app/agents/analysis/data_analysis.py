@@ -4,10 +4,10 @@ import json
 import os
 import re
 
-from app.agents._helpers import llm_call, strip_code_fences, workspace_root
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common._helpers import llm_call, strip_code_fences, workspace_root
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 
 
@@ -152,7 +152,7 @@ async def _execute_sections(state: AgentState) -> AgentState:
             )
             continue
 
-        from app.agents.auto_experiment import _parse_llm_review
+        from app.agents.execution.auto_experiment import _parse_llm_review
 
         review_prompt = load_prompt("data_analysis", "llm_review")
         rp = format_prompt(review_prompt, section_name=section, code=code)
@@ -197,7 +197,10 @@ async def _format_apa_results(state: AgentState) -> AgentState:
             section_name=so["section"],
             raw_output=so.get("output", "")[:1500],
         )
-        raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+        try:
+            raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+        except Exception:
+            raw = None
         apa_formatted.append({"section": so["section"], "apa": (raw or "").strip()})
 
     return {
@@ -228,7 +231,10 @@ async def _generate_apa_figure_caption(state: AgentState) -> AgentState:
             section_name=section_name,
             section_output_context=section_ctx,
         )
-        raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+        try:
+            raw = await llm_call(settings.llm_model_fast, p["system"], p["user"], state=state)
+        except Exception:
+            raw = None
         captions.append({"figure": fig, "caption": (raw or "").strip()})
 
     return {
@@ -318,12 +324,36 @@ async def run(state: AgentState) -> AgentState:
         cv = state["context_variables"]
         success = sum(1 for s in cv.get("section_outputs", []) if s.get("success"))
         total = len(cv.get("section_outputs", []))
+        sections = cv.get("section_outputs", [])
+        section_rows = []
+        for s in sections:
+            icon = "✅" if s.get("success") else "❌"
+            section_rows.append(f"| {s.get('name', 'unknown')} | {icon} |")
+        step_table = "\n".join(["| Section | Status |", "|---------|--------|"] + section_rows)
+        dataset = cv.get("dataset_rel", "Unknown dataset")
+        schema = cv.get("schema", {})
+        schema_info = f"{schema.get('columns', 'N/A')} columns, {schema.get('rows', 'N/A')} rows" if schema else "N/A"
+        first_output = ""
+        for s in sections:
+            if s.get("success") and s.get("output"):
+                first_output = s["output"][:500]
+                break
+        lines = [
+            f"# Exploratory Data Analysis\n\n",
+            f"**Dataset:** {dataset}  |  **{success}/{total} sections** complete\n\n",
+            f"## Section Results\n{step_table}\n\n",
+        ]
+        if first_output:
+            lines.append(f"## Key Findings\n{first_output}\n")
+        summary = "".join(lines)
+        if len(summary) > 3000:
+            summary = summary[:3000]
         result = AgentResult(
             agent_name="data_analysis",
             status="success",
             output={
-                "summary": f"EDA complete: {success}/{total} sections analysed.",
-                "analysis_results": cv.get("section_outputs", []),
+                "summary": summary,
+                "analysis_results": sections,
             },
             files=["deliverables/eda_report.md", "deliverables/stats.json"],
             token_usage={},

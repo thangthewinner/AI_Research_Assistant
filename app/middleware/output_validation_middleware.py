@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from app.agents.state import AgentState
-from app.agents.base import case_not_resolved
+from app.agents.runtime.state import AgentState
+from app.agents.common.base import case_not_resolved
 from app.middleware.base import AgentMiddleware
 
 REQUIRED_RESULT_FIELDS = {"status", "output", "files", "error"}

@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from app.agents.orchestrator import PipelineStep, run_agent, run_pipeline
-from app.api.routers.workspace import _preview_kind
+from app.agents.runtime.orchestrator import PipelineStep, run_agent, run_pipeline
+from app.agents.runtime.router import route_request
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.workspace import resolve_safe_path
+from app.core.workspace import preview_kind_for_path, resolve_safe_path
 from app.ui.state_helpers import create_project, persist_message
 
 router = APIRouter()
@@ -39,13 +38,11 @@ class ChatPayload(BaseModel):
     agent_key: str
     message: str
     project_uuid: str | None = None
-    mode: Literal["ask", "plan", "execute"] = "ask"
 
 
 class PipelineStepPayload(BaseModel):
     agent_key: str
     message: str = ""
-    mode: Literal["ask", "plan", "execute"] = "execute"
 
 
 class PipelinePayload(BaseModel):
@@ -79,8 +76,7 @@ def _load_chat_history(project_uuid: str) -> list[dict]:
 
 
 def _normalize_agent_name(agent_key: str) -> str:
-    agent_name = agent_key.lstrip("@").replace("-", "_")
-    return agent_name or "ask"
+    return agent_key.lstrip("@").replace("-", "_")
 
 
 def _validate_chat_inputs(message: str, attachments: list) -> None:
@@ -133,7 +129,7 @@ def _prepare_attachments(project_uuid: str, attachments: list) -> tuple[list[dic
             {
                 "name": target_path.name,
                 "path": relative_path,
-                "preview_kind": _preview_kind(target_path),
+                "preview_kind": preview_kind_for_path(target_path.name),
                 "size": len(content),
             }
         )
@@ -152,7 +148,6 @@ async def _parse_chat_request(request: Request) -> tuple[ChatPayload, list, bool
         agent_key=str(form.get("agent_key", "")),
         message=str(form.get("message", "")),
         project_uuid=str(form.get("project_uuid")) if form.get("project_uuid") else None,
-        mode=str(form.get("mode", "ask")),
     )
     attachments = [
         value
@@ -172,7 +167,6 @@ async def chat_stream(request: Request) -> EventSourceResponse:
     agent_name = _normalize_agent_name(payload.agent_key)
     message = payload.message
     workspace_root = settings.workspace_root
-    mode = payload.mode
 
     project_uuid = payload.project_uuid
     if not project_uuid:
@@ -198,6 +192,12 @@ async def chat_stream(request: Request) -> EventSourceResponse:
         raise
 
     chat_history = _load_chat_history(project_uuid)
+    assistant_routing = route_request(
+        message=message,
+        agent_name=agent_name,
+        attachments=attachments,
+    )
+    assistant_agent_name = assistant_routing["agent_name"] or ""
 
     async def event_generator():
         if not payload.project_uuid:
@@ -209,8 +209,15 @@ async def chat_stream(request: Request) -> EventSourceResponse:
             }
         try:
             async for raw_chunk in run_agent(
-                agent_name, message, project_uuid, workspace_root, mode,
-                extra_context={"chat_history": chat_history},
+                agent_name,
+                message,
+                project_uuid,
+                workspace_root,
+                extra_context={
+                    "chat_history": chat_history,
+                    "chat_attachments": attachments,
+                    "routing": assistant_routing,
+                },
             ):
                 parsed = json.loads(raw_chunk)
                 evt_type = parsed.get("type", "result")
@@ -220,11 +227,11 @@ async def chat_stream(request: Request) -> EventSourceResponse:
                     yield {"event": "result", "data": raw_chunk}
                     result_text = parsed.get("text", "")
                     if result_text:
-                        persist_message(project_uuid, agent_name, result_text, "assistant")
+                        persist_message(project_uuid, assistant_agent_name, result_text, "assistant")
                 elif evt_type == "project":
                     project_name = parsed.get("name", "")
                     if project_name:
-                        persist_message(project_uuid, agent_name, project_name, "assistant")
+                        persist_message(project_uuid, assistant_agent_name, project_name, "assistant")
         except Exception as exc:
             yield {
                 "event": "result",
@@ -250,7 +257,6 @@ async def pipeline_stream(payload: PipelinePayload) -> EventSourceResponse:
         PipelineStep(
             agent_name=s.agent_key.lstrip("@").replace("-", "_"),
             task_input=s.message,
-            mode=s.mode,
         )
         for s in payload.steps
     ]
@@ -269,8 +275,8 @@ async def pipeline_stream(payload: PipelinePayload) -> EventSourceResponse:
                 evt_type = parsed.get("type", "result")
                 if evt_type == "pipeline":
                     yield {"event": "pipeline", "data": raw_chunk}
-                elif evt_type == "log":
-                    yield {"event": "log", "data": raw_chunk}
+                elif evt_type in _FORWARD_EVENTS:
+                    yield {"event": evt_type, "data": raw_chunk}
                 elif evt_type == "result":
                     yield {"event": "result", "data": raw_chunk}
                 elif evt_type == "cost":

@@ -5,11 +5,17 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from app.agents.state import AgentState
-from app.agents.registry import get as get_agent
-from app.agents.hitl_gate import HITLGateManager
-from app.agents.lesson_store import Lesson, LessonStore, format_lessons
+from app.agents.runtime.state import AgentState
+from app.agents.runtime.router import is_agent_route, is_auto_route, route_request
+from app.agents.runtime.registry import get as get_agent
+from app.agents.runtime.hitl_gate import HITLGateManager
+from app.agents.common.lesson_store import Lesson, LessonStore, format_lessons
 from app.core.logging import log_event
+from app.core.runtime_events import (
+    build_runtime_log_event,
+    build_runtime_result_event,
+    dump_runtime_event,
+)
 from app.core.workspace import create_workspace
 from app.core.hardware import get_hardware_info
 from app.core.config import get_settings
@@ -26,9 +32,7 @@ RESEARCH_AGENT_NAMES = {
     "paper_writing",
 }
 
-MODE_HANDLER_NAMES = {"ask", "plan"}
-
-AGENT_NAMES = RESEARCH_AGENT_NAMES | MODE_HANDLER_NAMES
+AGENT_NAMES = RESEARCH_AGENT_NAMES
 
 
 def _row_value(row, key: str, default=None):
@@ -46,7 +50,7 @@ def _row_value(row, key: str, default=None):
 def parse_intent(state: AgentState) -> AgentState:
     """Normalize agent_name."""
     name = state["agent_name"].lstrip("@").replace("-", "_")
-    if name not in AGENT_NAMES:
+    if name and name not in AGENT_NAMES:
         raise ValueError(f"Unknown agent: {name}")
     return {**state, "agent_name": name, "current_step": "parse_intent"}
 
@@ -65,7 +69,6 @@ def load_context(state: AgentState) -> AgentState:
     ).fetchone()
     topic = _row_value(row, "topic", "")
 
-    # Load relevant lessons from prior failures
     store = LessonStore(workspace_path)
     lessons = store.get_relevant(state["agent_name"])
     lessons_text = format_lessons(lessons)
@@ -84,7 +87,7 @@ def load_context(state: AgentState) -> AgentState:
 
 
 async def dispatch_agent(state: AgentState) -> AgentState:
-    """Dispatch to agent sub-graph (Phase 5 stub)."""
+    """Resolve the selected agent from the registry and run it."""
     agent_fn = get_agent(state["agent_name"])
     result_state = await agent_fn(state)
     return {**result_state, "current_step": "dispatch"}
@@ -101,7 +104,7 @@ def check_result(state: AgentState) -> str:
 
 
 def save_run(state: AgentState) -> AgentState:
-    """Save successful/failed run to DB and reset project status."""
+    """Persist a successful or partial run and reset the project status."""
     db = get_db()
     result = state.get("result")
     agent_run_uuid = state["context_variables"].get("agent_run_uuid", "")
@@ -170,9 +173,6 @@ def check_hitl_gate(state: AgentState) -> AgentState:
     return {**state, "current_step": "check_hitl_gate"}
 
 
-VALID_MODES = {"ask", "plan", "execute"}
-
-
 def _aggregate_by_model(token_log: list[dict]) -> dict[str, dict]:
     models: dict[str, dict] = {}
     for entry in token_log:
@@ -190,24 +190,11 @@ async def run_agent(
     task_input: str,
     project_uuid: str,
     workspace_root: str = "./workspaces",
-    mode: str = "execute",
     middleware_chain: MiddlewareChain | None = None,
     extra_context: dict | None = None,
 ) -> AsyncGenerator[str, None]:
-    """Main entry point called by the UI."""
+    """Run a single agent and stream structured runtime events to the UI."""
     TOTAL_STEPS = 4
-
-    if mode not in VALID_MODES:
-        log_event(project_uuid, agent_name=agent_name, step="validate_mode", event_type="step_failed", status="failed", error=f"Invalid mode: {mode}", workspace_root=workspace_root)
-        yield json.dumps({
-            "type": "step_error",
-            "step_name": "validate",
-            "step_number": 1,
-            "total_steps": TOTAL_STEPS,
-            "error": f"Invalid mode: {mode}",
-        })
-        yield json.dumps({"type": "result", "text": f"✗ Invalid mode '{mode}'. Must be one of: {', '.join(sorted(VALID_MODES))}"})
-        return
 
     run_uuid = str(uuid_lib.uuid4())
 
@@ -236,17 +223,21 @@ async def run_agent(
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
-        "mode": mode,
         "token_log": [],
     }
 
     log_event(project_uuid, agent_name=agent_name, step="start", event_type="agent_start", status="running", workspace_root=workspace_root)
-    yield json.dumps({
-        "type": "log",
-        "text": f"⟳ Starting @{agent_name} (mode: {mode})...",
-        "step_number": 0,
-        "total_steps": TOTAL_STEPS,
-    })
+    yield dump_runtime_event(
+        build_runtime_log_event(
+            kind="operate",
+            title="Starting agent run",
+            detail=f"Preparing @{agent_name or 'auto'} for execution.",
+            agent=agent_name or "auto",
+            step="start",
+            step_number=0,
+            total_steps=TOTAL_STEPS,
+        )
+    )
 
     yield json.dumps({
         "type": "step_start",
@@ -256,19 +247,33 @@ async def run_agent(
     })
     try:
         state = parse_intent(state)
-        log_event(project_uuid, agent_name=agent_name, step="parse_intent", event_type="step_complete", status="success", workspace_root=workspace_root)
+        routing = state["context_variables"].get("routing")
+        if routing is None:
+            routing = route_request(
+                message=state["task_input"],
+                agent_name=state["agent_name"],
+                attachments=state["context_variables"].get("chat_attachments", []),
+            )
+        if is_agent_route(routing):
+            state = {**state, "agent_name": routing["agent_name"]}
+        log_event(project_uuid, agent_name=state["agent_name"] or agent_name, step="parse_intent", event_type="step_complete", status="success", workspace_root=workspace_root)
         yield json.dumps({
             "type": "step_complete",
             "step_name": "parse_intent",
             "step_number": 1,
             "total_steps": TOTAL_STEPS,
         })
-        yield json.dumps({
-            "type": "log",
-            "text": "⟳ Step: parse_intent",
-            "step_number": 1,
-            "total_steps": TOTAL_STEPS,
-        })
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="analyze",
+                title="Parsed request intent",
+                detail="The system identified the request type and selected the execution path.",
+                agent=state["agent_name"] or agent_name,
+                step="parse_intent",
+                step_number=1,
+                total_steps=TOTAL_STEPS,
+            )
+        )
     except Exception as exc:
         log_event(project_uuid, agent_name=agent_name, step="parse_intent", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
         yield json.dumps({
@@ -278,12 +283,17 @@ async def run_agent(
             "total_steps": TOTAL_STEPS,
             "error": str(exc),
         })
-        yield json.dumps({
-            "type": "log",
-            "text": f"✗ Setup failed: {exc}",
-            "step_number": 1,
-            "total_steps": TOTAL_STEPS,
-        })
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="fault",
+                title="Setup failed during intent parsing",
+                detail=str(exc),
+                agent=agent_name or "auto",
+                step="parse_intent",
+                step_number=1,
+                total_steps=TOTAL_STEPS,
+            )
+        )
         db.execute(
             "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
             (str(exc), run_uuid),
@@ -304,20 +314,26 @@ async def run_agent(
         "total_steps": TOTAL_STEPS,
     })
     try:
-        state = load_context(state)
-        log_event(project_uuid, agent_name=agent_name, step="load_context", event_type="step_complete", status="success", workspace_root=workspace_root)
+        if is_agent_route(routing):
+            state = load_context(state)
+        log_event(project_uuid, agent_name=state["agent_name"] or agent_name, step="load_context", event_type="step_complete", status="success", workspace_root=workspace_root)
         yield json.dumps({
             "type": "step_complete",
             "step_name": "load_context",
             "step_number": 2,
             "total_steps": TOTAL_STEPS,
         })
-        yield json.dumps({
-            "type": "log",
-            "text": "⟳ Step: load_context",
-            "step_number": 2,
-            "total_steps": TOTAL_STEPS,
-        })
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="operate",
+                title="Loaded runtime context",
+                detail="Workspace, project state, and supporting context are ready for execution.",
+                agent=state["agent_name"] or agent_name,
+                step="load_context",
+                step_number=2,
+                total_steps=TOTAL_STEPS,
+            )
+        )
     except Exception as exc:
         log_event(project_uuid, agent_name=agent_name, step="load_context", event_type="step_failed", status="failed", error=str(exc), workspace_root=workspace_root)
         yield json.dumps({
@@ -327,12 +343,17 @@ async def run_agent(
             "total_steps": TOTAL_STEPS,
             "error": str(exc),
         })
-        yield json.dumps({
-            "type": "log",
-            "text": f"✗ Setup failed: {exc}",
-            "step_number": 2,
-            "total_steps": TOTAL_STEPS,
-        })
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="fault",
+                title="Setup failed while loading context",
+                detail=str(exc),
+                agent=agent_name or "auto",
+                step="load_context",
+                step_number=2,
+                total_steps=TOTAL_STEPS,
+            )
+        )
         db.execute(
             "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
             (str(exc), run_uuid),
@@ -355,10 +376,8 @@ async def run_agent(
 
     while True:
         try:
-            if state["mode"] == "ask":
-                state = await get_agent("ask")(state)
-            elif state["mode"] == "plan":
-                state = await get_agent("plan")(state)
+            if is_auto_route(routing):
+                state = await get_agent("ask_agent")(state)
             else:
                 if middleware_chain:
                     state = await middleware_chain.run(state, dispatch_agent)
@@ -366,19 +385,24 @@ async def run_agent(
                     state = await dispatch_agent(state)
         except KeyError:
             log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="partial", error="Agent not implemented", workspace_root=workspace_root)
-            yield json.dumps({
-                "type": "log",
-                "text": f"⚠ Agent '{state['agent_name']}' not yet implemented. Using stub.",
-                "step_number": 3,
-                "total_steps": TOTAL_STEPS,
-            })
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="fault",
+                    title="Agent is not implemented",
+                    detail=f"{state['agent_name']} is unavailable, so the run is returning a stub result.",
+                    agent=state["agent_name"],
+                    step="dispatch",
+                    step_number=3,
+                    total_steps=TOTAL_STEPS,
+                )
+            )
             state = {
                 **state,
                 "result": {
-                    "type": "partial",
-                    "summary": "stub",
-                    "output_files": [],
-                    "failure_reason": "Agent not implemented",
+                    "status": "partial",
+                    "output": {"summary": "stub"},
+                    "files": [],
+                    "error": "Agent not implemented",
                 },
             }
         except Exception as exc:
@@ -390,19 +414,24 @@ async def run_agent(
                 "total_steps": TOTAL_STEPS,
                 "error": str(exc),
             })
-            yield json.dumps({
-                "type": "log",
-                "text": f"✗ Agent execution failed: {exc}",
-                "step_number": 3,
-                "total_steps": TOTAL_STEPS,
-            })
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="fault",
+                    title="Agent execution failed",
+                    detail=str(exc),
+                    agent=state["agent_name"],
+                    step="dispatch",
+                    step_number=3,
+                    total_steps=TOTAL_STEPS,
+                )
+            )
             state = {
                 **state,
                 "result": {
-                    "type": "failed",
-                    "summary": f"Execution error: {exc}",
-                    "output_files": [],
-                    "failure_reason": str(exc),
+                    "status": "failed",
+                    "output": {"summary": f"Execution error: {exc}"},
+                    "files": [],
+                    "error": str(exc),
                 },
             }
 
@@ -421,12 +450,18 @@ async def run_agent(
         if route == "increment_retry":
             state = increment_retry(state)
             log_event(project_uuid, agent_name=state["agent_name"], step="retry", event_type="step_retry", status="retrying", workspace_root=workspace_root)
-            yield json.dumps({
-                "type": "log",
-                "text": f"⟳ Step: retry {state['retry_count']}",
-                "step_number": 3,
-                "total_steps": TOTAL_STEPS,
-            })
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="operate",
+                    title="Retrying agent execution",
+                    detail=f"Starting retry {state['retry_count']} after a failed attempt.",
+                    agent=state["agent_name"],
+                    step="retry",
+                    step_number=3,
+                    total_steps=TOTAL_STEPS,
+                    metadata={"retry_count": state["retry_count"]},
+                )
+            )
             continue
 
         log_event(project_uuid, agent_name=state["agent_name"], step="dispatch", event_type="step_failed", status="failed", error="Retries exhausted", workspace_root=workspace_root)
@@ -437,6 +472,17 @@ async def run_agent(
             "total_steps": TOTAL_STEPS,
             "error": "Retries exhausted",
         })
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="fault",
+                title="Retries exhausted",
+                detail="The agent could not complete successfully after all retry attempts.",
+                agent=state["agent_name"],
+                step="dispatch",
+                step_number=3,
+                total_steps=TOTAL_STEPS,
+            )
+        )
         state = save_error(state)
         break
 
@@ -449,19 +495,26 @@ async def run_agent(
 
     final = state.get("result")
     if final:
-        status_icon = (
-            "✓"
-            if final["status"] == "success"
-            else ("⚠" if final["status"] == "partial" else "✗")
-        )
         log_event(project_uuid, agent_name=state["agent_name"], step="complete", event_type="agent_complete", status=final["status"], workspace_root=workspace_root)
-        yield json.dumps({
-            "type": "log",
-            "text": f"{status_icon} {state['agent_name']} {final['status']}",
-            "step_number": 4,
-            "total_steps": TOTAL_STEPS,
-        })
-        yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="result" if final["status"] == "success" else ("extract" if final["status"] == "partial" else "fault"),
+                title="Agent run completed",
+                detail=f"{state['agent_name']} finished with status {final['status']}.",
+                agent=state["agent_name"],
+                step="complete",
+                step_number=4,
+                total_steps=TOTAL_STEPS,
+                metadata={"status": final["status"]},
+            )
+        )
+        yield dump_runtime_event(
+            build_runtime_result_event(
+                text=final["output"].get("summary", ""),
+                agent=state["agent_name"],
+                metadata={"status": final["status"]},
+            )
+        )
 
         if final["status"] in ("partial", "failed") and state.get("workspace_path"):
             store = LessonStore(state["workspace_path"])
@@ -508,7 +561,6 @@ async def run_agent(
 class PipelineStep:
     agent_name: str
     task_input: str = ""
-    mode: str = "execute"
 
 
 async def run_pipeline(
@@ -518,8 +570,8 @@ async def run_pipeline(
     stop_on_failure: bool = True,
     middleware_chain: MiddlewareChain | None = None,
 ) -> AsyncGenerator[str, None]:
+    """Run multiple agents in sequence and stream structured pipeline events."""
     pipeline_uuid = str(uuid_lib.uuid4())
-    settings = get_settings()
     pipeline_total = len(steps)
 
     yield json.dumps({
@@ -539,7 +591,6 @@ async def run_pipeline(
     for i, step in enumerate(steps):
         agent_name = step.agent_name.lstrip("@").replace("-", "_")
         task_input = step.task_input
-        mode = step.mode
         step_num = i + 1
 
         yield json.dumps({
@@ -551,6 +602,18 @@ async def run_pipeline(
                 "status": "running",
             },
         })
+        yield dump_runtime_event(
+            build_runtime_log_event(
+                kind="operate",
+                title="Starting pipeline step",
+                detail=f"Preparing @{agent_name} as step {step_num} of {pipeline_total}.",
+                agent=agent_name,
+                step="pipeline_start",
+                step_number=step_num,
+                total_steps=pipeline_total,
+                metadata={"pipeline_uuid": pipeline_uuid},
+            )
+        )
 
         run_uuid = str(uuid_lib.uuid4())
         db = get_db()
@@ -578,79 +641,92 @@ async def run_pipeline(
             "step_outputs": {},
             "result": None,
             "retry_count": 0,
-            "mode": mode,
             "token_log": [],
         }
-
-        yield json.dumps({
-            "type": "log",
-            "text": f"⟳ Pipeline [{step_num}/{pipeline_total}] @{agent_name}...",
-            "step_number": step_num,
-            "total_steps": pipeline_total,
-        })
 
         try:
             state = parse_intent(state)
             state = load_context(state)
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="analyze",
+                    title="Prepared pipeline step",
+                    detail="Intent, workspace, and supporting context are ready for this agent.",
+                    agent=state["agent_name"],
+                    step="pipeline_setup",
+                    step_number=step_num,
+                    total_steps=pipeline_total,
+                )
+            )
         except Exception as exc:
-            yield json.dumps({
-                "type": "log",
-                "text": f"✗ Setup failed: {exc}",
-                "step_number": step_num,
-                "total_steps": pipeline_total,
-            })
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="fault",
+                    title="Pipeline step setup failed",
+                    detail=str(exc),
+                    agent=agent_name,
+                    step="pipeline_setup",
+                    step_number=step_num,
+                    total_steps=pipeline_total,
+                )
+            )
             db.execute(
                 "UPDATE agent_runs SET status='failed', result_type='failed', error_message=?, finished_at=datetime('now') WHERE uuid=?",
                 (str(exc), run_uuid),
             )
             db.commit()
+            pipeline_results.append({"agent": agent_name, "status": "failed", "summary": str(exc)})
             if stop_on_failure:
                 pipeline_failed = True
                 break
-            pipeline_results.append({"agent": agent_name, "status": "failed", "error": str(exc)})
             continue
 
         while True:
             try:
-                if state["mode"] == "ask":
-                    state = await get_agent("ask")(state)
-                elif state["mode"] == "plan":
-                    state = await get_agent("plan")(state)
+                if middleware_chain:
+                    state = await middleware_chain.run(state, dispatch_agent)
                 else:
-                    if middleware_chain:
-                        state = await middleware_chain.run(state, dispatch_agent)
-                    else:
-                        state = await dispatch_agent(state)
+                    state = await dispatch_agent(state)
             except KeyError:
-                yield json.dumps({
-                    "type": "log",
-                    "text": f"⚠ Agent '{state['agent_name']}' not yet implemented.",
-                    "step_number": step_num,
-                    "total_steps": pipeline_total,
-                })
+                yield dump_runtime_event(
+                    build_runtime_log_event(
+                        kind="fault",
+                        title="Agent is not implemented",
+                        detail=f"{state['agent_name']} is unavailable, so the pipeline is returning a stub result.",
+                        agent=state["agent_name"],
+                        step="dispatch",
+                        step_number=step_num,
+                        total_steps=pipeline_total,
+                    )
+                )
                 state = {
                     **state,
                     "result": {
-                        "type": "partial",
-                        "summary": "stub",
-                        "output_files": [],
-                        "failure_reason": "Agent not implemented",
+                        "status": "partial",
+                        "output": {"summary": "stub"},
+                        "files": [],
+                        "error": "Agent not implemented",
                     },
                 }
             except Exception as exc:
-                yield json.dumps({
-                    "type": "log",
-                    "text": f"✗ Agent execution failed: {exc}",
-                    "step_number": step_num,
-                    "total_steps": pipeline_total,
-                })
+                yield dump_runtime_event(
+                    build_runtime_log_event(
+                        kind="fault",
+                        title="Pipeline step execution failed",
+                        detail=str(exc),
+                        agent=state["agent_name"],
+                        step="dispatch",
+                        step_number=step_num,
+                        total_steps=pipeline_total,
+                    )
+                )
                 state = {
                     **state,
                     "result": {
-                        "type": "failed",
-                        "summary": f"Execution error: {exc}",
-                        "output_files": [],
-                        "failure_reason": str(exc),
+                        "status": "failed",
+                        "output": {"summary": f"Execution error: {exc}"},
+                        "files": [],
+                        "error": str(exc),
                     },
                 }
 
@@ -662,30 +738,55 @@ async def run_pipeline(
                 break
             if route == "increment_retry":
                 state = increment_retry(state)
-                yield json.dumps({
-                    "type": "log",
-                    "text": f"⟳ Step: retry {state['retry_count']}",
-                    "step_number": step_num,
-                    "total_steps": pipeline_total,
-                })
+                yield dump_runtime_event(
+                    build_runtime_log_event(
+                        kind="operate",
+                        title="Retrying pipeline step",
+                        detail=f"Starting retry {state['retry_count']} after a failed attempt.",
+                        agent=state["agent_name"],
+                        step="retry",
+                        step_number=step_num,
+                        total_steps=pipeline_total,
+                        metadata={"retry_count": state["retry_count"]},
+                    )
+                )
                 continue
 
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="fault",
+                    title="Retries exhausted",
+                    detail="The pipeline step could not complete successfully after all retry attempts.",
+                    agent=state["agent_name"],
+                    step="dispatch",
+                    step_number=step_num,
+                    total_steps=pipeline_total,
+                )
+            )
             state = save_error(state)
             break
 
         final = state.get("result")
         if final:
-            status_icon = (
-                "✓" if final["status"] == "success"
-                else ("⚠" if final["status"] == "partial" else "✗")
+            yield dump_runtime_event(
+                build_runtime_log_event(
+                    kind="result" if final["status"] == "success" else ("extract" if final["status"] == "partial" else "fault"),
+                    title="Pipeline step completed",
+                    detail=f"{state['agent_name']} finished with status {final['status']}.",
+                    agent=state["agent_name"],
+                    step="complete",
+                    step_number=step_num,
+                    total_steps=pipeline_total,
+                    metadata={"status": final["status"], "pipeline_uuid": pipeline_uuid},
+                )
             )
-            yield json.dumps({
-                "type": "log",
-                "text": f"{status_icon} {state['agent_name']} {final['status']}",
-                "step_number": step_num,
-                "total_steps": pipeline_total,
-            })
-            yield json.dumps({"type": "result", "text": final["output"].get("summary", "")})
+            yield dump_runtime_event(
+                build_runtime_result_event(
+                    text=final["output"].get("summary", ""),
+                    agent=state["agent_name"],
+                    metadata={"status": final["status"], "pipeline_uuid": pipeline_uuid},
+                )
+            )
 
         shared_context.update(state.get("context_variables", {}))
         shared_token_log.extend(state.get("token_log", []))

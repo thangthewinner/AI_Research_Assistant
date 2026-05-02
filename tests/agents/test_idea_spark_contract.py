@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.idea_spark import run
+from app.agents.discovery.idea_spark import run
 
 
 def _base_state() -> dict:
@@ -71,13 +71,13 @@ async def test_idea_spark_contract_success(monkeypatch):
     async def _passthrough(s):
         return s
 
-    monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
-    monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _gaps)
-    monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _ideas)
-    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._novelty_check", _novelty)
-    monkeypatch.setattr("app.agents.idea_spark._write_files", _write)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._load_survey", _load)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._analyze_gaps", _gaps)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_ideas", _ideas)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._score_novelty", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._novelty_check", _novelty)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._write_files", _write)
 
     out = await run(_base_state())
     result = out["result"]
@@ -102,7 +102,7 @@ async def test_idea_spark_contract_failure(monkeypatch):
     async def _fail(s):
         raise ValueError("testing failure")
 
-    monkeypatch.setattr("app.agents.idea_spark._load_survey", _fail)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._load_survey", _fail)
 
     out = await run(_base_state())
     result = out["result"]
@@ -140,13 +140,13 @@ async def test_idea_spark_contract_output_keys(monkeypatch):
     async def _passthrough(s):
         return s
 
-    monkeypatch.setattr("app.agents.idea_spark._load_survey", _load)
-    monkeypatch.setattr("app.agents.idea_spark._analyze_gaps", _null_steps)
-    monkeypatch.setattr("app.agents.idea_spark._generate_ideas", _null_steps)
-    monkeypatch.setattr("app.agents.idea_spark._generate_competing_hypotheses", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._score_novelty", _passthrough)
-    monkeypatch.setattr("app.agents.idea_spark._novelty_check", _null_steps)
-    monkeypatch.setattr("app.agents.idea_spark._write_files", _null_steps)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._load_survey", _load)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._analyze_gaps", _null_steps)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_ideas", _null_steps)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._generate_competing_hypotheses", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._score_novelty", _passthrough)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._novelty_check", _null_steps)
+    monkeypatch.setattr("app.agents.discovery.idea_spark._write_files", _null_steps)
 
     out = await run(_base_state())
     result = out["result"]

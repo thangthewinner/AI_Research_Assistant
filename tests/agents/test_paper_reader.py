@@ -21,13 +21,12 @@ def _base_state() -> dict:
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
-        "mode": "execute",
         "token_log": [],
     }
 
 
 def test_parse_paper_refs():
-    from app.agents.paper_reader import _parse_paper_refs
+    from app.agents.discovery.paper_reader import _parse_paper_refs
 
     assert _parse_paper_refs("single ref") == ["single ref"]
     assert _parse_paper_refs("ref1\nref2\n") == ["ref1", "ref2"]
@@ -36,7 +35,7 @@ def test_parse_paper_refs():
 
 
 def test_clean_paper_id():
-    from app.agents.paper_reader import _clean_paper_id
+    from app.agents.discovery.paper_reader import _clean_paper_id
 
     assert _clean_paper_id("2301.12345") == "2301.12345"
     assert _clean_paper_id("http://arxiv.org/pdf/2301.12345.pdf") == "http___arxiv.org_pdf_2301.12345.pdf"
@@ -45,7 +44,7 @@ def test_clean_paper_id():
 
 @pytest.mark.asyncio
 async def test_resolve_paper_sets_refs():
-    from app.agents.paper_reader import _resolve_paper
+    from app.agents.discovery.paper_reader import _resolve_paper
 
     state = _base_state()
     result = await _resolve_paper(state)
@@ -56,7 +55,7 @@ async def test_resolve_paper_sets_refs():
 
 @pytest.mark.asyncio
 async def test_read_papers_with_mocked_pdf(monkeypatch):
-    from app.agents.paper_reader import _read_papers
+    from app.agents.discovery.paper_reader import _read_papers
 
     def mock_extract(pdf_path, max_pages=0):
         return (
@@ -104,7 +103,7 @@ async def test_read_papers_with_mocked_pdf(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_extract_notes_no_llm_fallback(monkeypatch):
-    from app.agents.paper_reader import _extract_notes
+    from app.agents.discovery.paper_reader import _extract_notes
 
     papers = [{
         "paper_id": "test_paper",
@@ -128,7 +127,7 @@ async def test_extract_notes_no_llm_fallback(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_save_notes_creates_files(tmp_path, monkeypatch):
-    from app.agents.paper_reader import _save_notes
+    from app.agents.discovery.paper_reader import _save_notes
 
     papers = [{
         "paper_id": "2301.12345",
@@ -156,7 +155,7 @@ async def test_save_notes_creates_files(tmp_path, monkeypatch):
             pm_mock_notes.append((collection, ids))
 
     monkeypatch.setattr("app.memory.memory_cache.get_paper_memory", lambda ws: MockPaperMemory())
-    monkeypatch.setattr("app.agents.paper_reader.workspace_root", lambda ws: str(tmp_path))
+    monkeypatch.setattr("app.agents.discovery.paper_reader.workspace_root", lambda ws: str(tmp_path))
 
     state = _base_state()
     state["workspace_path"] = str(tmp_path)
@@ -179,7 +178,7 @@ async def test_save_notes_creates_files(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_success_flow(monkeypatch):
-    from app.agents.paper_reader import run
+    from app.agents.discovery.paper_reader import run
 
     calls = []
 
@@ -199,10 +198,10 @@ async def test_run_success_flow(monkeypatch):
         calls.append("save")
         return {**s, "context_variables": {**s["context_variables"], "paper_notes_files": ["paper_notes/p1.json"]}}
 
-    monkeypatch.setattr("app.agents.paper_reader._resolve_paper", mock_resolve)
-    monkeypatch.setattr("app.agents.paper_reader._read_papers", mock_read)
-    monkeypatch.setattr("app.agents.paper_reader._extract_notes", mock_extract)
-    monkeypatch.setattr("app.agents.paper_reader._save_notes", mock_save)
+    monkeypatch.setattr("app.agents.discovery.paper_reader._resolve_paper", mock_resolve)
+    monkeypatch.setattr("app.agents.discovery.paper_reader._read_papers", mock_read)
+    monkeypatch.setattr("app.agents.discovery.paper_reader._extract_notes", mock_extract)
+    monkeypatch.setattr("app.agents.discovery.paper_reader._save_notes", mock_save)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -213,12 +212,12 @@ async def test_run_success_flow(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_failure_handling(monkeypatch):
-    from app.agents.paper_reader import run
+    from app.agents.discovery.paper_reader import run
 
     async def mock_fail(s):
         raise ValueError("Simulated failure")
 
-    monkeypatch.setattr("app.agents.paper_reader._resolve_paper", mock_fail)
+    monkeypatch.setattr("app.agents.discovery.paper_reader._resolve_paper", mock_fail)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "failed"
@@ -227,7 +226,7 @@ async def test_run_failure_handling(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_read_papers_empty_refs(monkeypatch):
-    from app.agents.paper_reader import _read_papers
+    from app.agents.discovery.paper_reader import _read_papers
 
     import app.tools.search.paper_reader_tool as prt
     monkeypatch.setattr(prt, "download_pdf", lambda url, path, timeout=60.0: None)
@@ -240,7 +239,7 @@ async def test_read_papers_empty_refs(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_extract_notes_no_papers():
-    from app.agents.paper_reader import _extract_notes
+    from app.agents.discovery.paper_reader import _extract_notes
 
     state = _base_state()
     state["context_variables"]["read_papers"] = []
@@ -250,7 +249,7 @@ async def test_extract_notes_no_papers():
 
 @pytest.mark.asyncio
 async def test_save_notes_no_notes(monkeypatch):
-    from app.agents.paper_reader import _save_notes
+    from app.agents.discovery.paper_reader import _save_notes
 
     papers = [{"paper_id": "p1", "text": "x", "chunks": [], "math_blocks": []}]
     state = _base_state()
@@ -264,7 +263,7 @@ async def test_save_notes_no_notes(monkeypatch):
             mock_pm_calls.append(ids)
 
     monkeypatch.setattr("app.memory.memory_cache.get_paper_memory", lambda ws: MockPM())
-    monkeypatch.setattr("app.agents.paper_reader.workspace_root", lambda ws: "/tmp")
+    monkeypatch.setattr("app.agents.discovery.paper_reader.workspace_root", lambda ws: "/tmp")
 
     result = await _save_notes(state)
     assert result["context_variables"].get("paper_notes_files", []) == []
