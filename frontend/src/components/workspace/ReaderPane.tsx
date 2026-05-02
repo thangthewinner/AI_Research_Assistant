@@ -1,13 +1,13 @@
 import { FilePreviewSurface } from "./FilePreviewSurface";
 import { OpenFileTabs } from "./OpenFileTabs";
-import type { PreviewableFile, ReaderTab } from "./model";
+import type { PreviewableFile, ReaderTab, RuntimeLogEntry } from "./model";
 import { ProcessLogPanel } from "./ProcessLogPanel";
 
 interface ReaderPaneProps {
   tabs: ReaderTab[];
   activeTabId: string | null;
   previewFile: PreviewableFile | null;
-  logs: string[];
+  logs: RuntimeLogEntry[];
   onActivateTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
 }
@@ -23,14 +23,14 @@ export function ReaderPane({
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+    <div className="flex h-full min-h-0 flex-1 flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <OpenFileTabs
         tabs={tabs}
         activeTabId={activeTab?.id ?? null}
         onActivate={onActivateTab}
         onClose={onCloseTab}
       />
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-hidden">
         {activeTab?.kind === "log" ? (
           <ProcessLogPanel logs={logs} />
         ) : (

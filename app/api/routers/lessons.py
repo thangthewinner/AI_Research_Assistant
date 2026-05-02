@@ -3,8 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from app.agents.global_lesson_store import GlobalLessonStore
-from app.agents.lesson_store import Lesson, LessonStore
+from app.agents.common.global_lesson_store import GlobalLessonStore
+from app.agents.common.lesson_store import Lesson, LessonStore
 
 router = APIRouter()
 _global_store = GlobalLessonStore()

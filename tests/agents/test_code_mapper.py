@@ -19,44 +19,43 @@ def _base_state() -> dict:
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
-        "mode": "execute",
         "token_log": [],
     }
 
 
 def test_parse_concepts_from_task_input():
-    from app.agents.code_mapper import _parse_concepts
+    from app.agents.discovery.code_mapper import _parse_concepts
 
     assert _parse_concepts("gat", {}) == ["gat"]
 
 
 def test_parse_concepts_from_context():
-    from app.agents.code_mapper import _parse_concepts
+    from app.agents.discovery.code_mapper import _parse_concepts
 
     assert _parse_concepts("", {"paper_concepts": ["gat", "transformer"]}) == ["gat", "transformer"]
 
 
 def test_parse_concepts_single_string():
-    from app.agents.code_mapper import _parse_concepts
+    from app.agents.discovery.code_mapper import _parse_concepts
 
     assert _parse_concepts("", {"paper_concepts": "gat"}) == ["gat"]
 
 
 def test_parse_concepts_from_survey():
-    from app.agents.code_mapper import _parse_concepts
+    from app.agents.discovery.code_mapper import _parse_concepts
 
     assert _parse_concepts("", {"survey_summary": "GAT\nTransformer\n"}) == ["GAT", "Transformer"]
 
 
 def test_parse_concepts_empty():
-    from app.agents.code_mapper import _parse_concepts
+    from app.agents.discovery.code_mapper import _parse_concepts
 
     assert _parse_concepts("", {}) == []
 
 
 @pytest.mark.asyncio
 async def test_search_repos_for_concept(monkeypatch):
-    from app.agents.code_mapper import _search_repos_for_concept
+    from app.agents.discovery.code_mapper import _search_repos_for_concept
 
     async def mock_search_repos(query, limit=10, github_token=None):
         return [{"repo": "test/gat", "description": "GAT impl", "url": "https://github.com/test/gat", "stars": 100}]
@@ -76,14 +75,14 @@ async def test_search_repos_for_concept(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_extract_code_notes_with_llm(monkeypatch):
-    from app.agents.code_mapper import _extract_code_notes
+    from app.agents.discovery.code_mapper import _extract_code_notes
 
     monkeypatch.setattr(
-        "app.agents.code_mapper.load_prompt",
+        "app.agents.discovery.code_mapper.load_prompt",
         lambda a, n: {"system": "s", "user_template": "c: {concept}\nr: {repos}\nc: {code_results}"},
     )
     monkeypatch.setattr(
-        "app.agents.code_mapper.format_prompt",
+        "app.agents.discovery.code_mapper.format_prompt",
         lambda p, **k: {"system": p["system"], "user": p["user_template"].format(**k)},
     )
     async def mock_llm_call(m, s, u):
@@ -93,9 +92,9 @@ async def test_extract_code_notes_with_llm(monkeypatch):
             '"description": "GAT layer"}], "key_functions": ["GATLayer"]}'
         )
 
-    monkeypatch.setattr("app.agents.code_mapper.llm_call", mock_llm_call)
+    monkeypatch.setattr("app.agents.discovery.code_mapper.llm_call", mock_llm_call)
     monkeypatch.setattr(
-        "app.agents.code_mapper.get_settings",
+        "app.agents.discovery.code_mapper.get_settings",
         lambda: type("Settings", (), {"llm_model_fast": "openai/gpt-4o-mini"})(),
     )
 
@@ -115,9 +114,9 @@ async def test_extract_code_notes_with_llm(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_save_code_notes_creates_files(tmp_path, monkeypatch):
-    from app.agents.code_mapper import _save_code_notes
+    from app.agents.discovery.code_mapper import _save_code_notes
 
-    monkeypatch.setattr("app.agents.code_mapper.workspace_root", lambda ws: str(tmp_path))
+    monkeypatch.setattr("app.agents.discovery.code_mapper.workspace_root", lambda ws: str(tmp_path))
 
     notes = [{
         "concept_id": "graph_attention_network",
@@ -142,7 +141,7 @@ async def test_save_code_notes_creates_files(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_success_flow(monkeypatch):
-    from app.agents.code_mapper import run
+    from app.agents.discovery.code_mapper import run
 
     calls = []
 
@@ -162,10 +161,10 @@ async def test_run_success_flow(monkeypatch):
         calls.append("save")
         return ["code_notes/gat.json"]
 
-    monkeypatch.setattr("app.agents.code_mapper._parse_concepts", mock_parse)
-    monkeypatch.setattr("app.agents.code_mapper._search_repos_for_concept", mock_search)
-    monkeypatch.setattr("app.agents.code_mapper._extract_code_notes", mock_extract)
-    monkeypatch.setattr("app.agents.code_mapper._save_code_notes", mock_save)
+    monkeypatch.setattr("app.agents.discovery.code_mapper._parse_concepts", mock_parse)
+    monkeypatch.setattr("app.agents.discovery.code_mapper._search_repos_for_concept", mock_search)
+    monkeypatch.setattr("app.agents.discovery.code_mapper._extract_code_notes", mock_extract)
+    monkeypatch.setattr("app.agents.discovery.code_mapper._save_code_notes", mock_save)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -176,12 +175,12 @@ async def test_run_success_flow(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_failure_handling(monkeypatch):
-    from app.agents.code_mapper import run
+    from app.agents.discovery.code_mapper import run
 
     def mock_fail(task_input, context_variables):
         raise ValueError("Simulated error")
 
-    monkeypatch.setattr("app.agents.code_mapper._parse_concepts", mock_fail)
+    monkeypatch.setattr("app.agents.discovery.code_mapper._parse_concepts", mock_fail)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "failed"
@@ -190,7 +189,7 @@ async def test_run_failure_handling(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_no_concepts():
-    from app.agents.code_mapper import run
+    from app.agents.discovery.code_mapper import run
 
     state = _base_state()
     state["task_input"] = ""

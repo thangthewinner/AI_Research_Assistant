@@ -1,7 +1,5 @@
-import { fetchFile, fetchFiles, fileAssetUrl } from "@/lib/api";
+import { API_ORIGIN, fetchFile, fetchFiles, fileAssetUrl } from "@/lib/api";
 import type { PreviewKind, PreviewableFile, WorkspaceNode } from "./model";
-
-const API_ORIGIN = "http://localhost:8000";
 
 const TEXT_EXTENSIONS = new Set([
   ".txt",
@@ -20,6 +18,26 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
+
+interface WorkspaceFileDto {
+  name: string;
+  path: string;
+  size: number;
+  ext: string;
+  preview_kind?: string;
+}
+
+interface PreviewableFileDto {
+  path?: string;
+  name?: string;
+  preview_kind?: string;
+  content?: string;
+  asset_url?: string;
+}
+
+export function fileNameFromPath(path: string) {
+  return path.split("/").pop() ?? path;
+}
 
 function normalizeAssetUrl(projectUuid: string, path: string, assetUrl?: string) {
   if (!assetUrl) {
@@ -44,36 +62,39 @@ export function toPreviewKind(path: string): PreviewKind {
   return "unsupported";
 }
 
-export function mapWorkspaceFile(file: {
-  name: string;
-  path: string;
-  size: number;
-  ext: string;
-}): WorkspaceNode {
+function normalizePreviewKind(value: string | undefined, path: string): PreviewKind {
+  switch (value) {
+    case "text":
+    case "pdf":
+    case "image":
+    case "notebook":
+    case "unsupported":
+      return value;
+    default:
+      return toPreviewKind(path);
+  }
+}
+
+export function mapWorkspaceFile(file: WorkspaceFileDto): WorkspaceNode {
   return {
     name: file.name,
     path: file.path,
     size: file.size,
     ext: file.ext,
+    previewKind: normalizePreviewKind(file.preview_kind, file.path),
   };
 }
 
 export function toPreviewableFile(
   projectUuid: string,
   path: string,
-  data: {
-    path?: string;
-    name?: string;
-    preview_kind?: string;
-    content?: string;
-    asset_url?: string;
-  }
+  data: PreviewableFileDto
 ): PreviewableFile {
   const resolvedPath = data.path ?? path;
   return {
     path: resolvedPath,
-    name: data.name ?? resolvedPath.split("/").pop() ?? resolvedPath,
-    previewKind: (data.preview_kind as PreviewKind | undefined) ?? toPreviewKind(resolvedPath),
+    name: data.name ?? fileNameFromPath(resolvedPath),
+    previewKind: normalizePreviewKind(data.preview_kind, resolvedPath),
     content: data.content ?? "",
     assetUrl: normalizeAssetUrl(projectUuid, resolvedPath, data.asset_url),
   };

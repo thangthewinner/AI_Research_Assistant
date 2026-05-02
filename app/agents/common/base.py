@@ -1,5 +1,5 @@
 from __future__ import annotations
-from app.agents.state import AgentState, AgentResult
+from app.agents.runtime.state import AgentState, AgentResult
 
 
 def case_resolved(

@@ -1,3 +1,3 @@
-from app.api.routers import chat, projects, settings, workspace
+from app.api.routers import chat, lessons, projects, settings, workspace
 
-__all__ = ["chat", "projects", "settings", "workspace"]
+__all__ = ["chat", "lessons", "projects", "settings", "workspace"]

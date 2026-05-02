@@ -14,6 +14,36 @@ WORKSPACE_DIRS = [
     ".checkpoints",
 ]
 
+TEXT_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".json",
+    ".tex",
+    ".bib",
+    ".csv",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".yaml",
+    ".yml",
+    ".log",
+}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+
+
+def preview_kind_for_path(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".pdf":
+        return "pdf"
+    if ext == ".ipynb":
+        return "notebook"
+    if ext in IMAGE_EXTENSIONS:
+        return "image"
+    if ext in TEXT_EXTENSIONS:
+        return "text"
+    return "unsupported"
+
 
 def create_workspace(project_uuid: str, workspace_root: str = "./workspaces") -> str:
     path = os.path.join(workspace_root, project_uuid)
@@ -39,6 +69,7 @@ def list_files(project_uuid: str, workspace_root: str = "./workspaces") -> list[
                 "path": rel,
                 "size": os.path.getsize(full),
                 "ext": os.path.splitext(fname)[1].lstrip("."),
+                "preview_kind": preview_kind_for_path(rel),
             })
     return files
 

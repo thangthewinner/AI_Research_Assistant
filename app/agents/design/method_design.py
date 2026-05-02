@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import os
 
-from app.agents._helpers import llm_call, workspace_root
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common._helpers import llm_call, workspace_root
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 
 
@@ -202,15 +202,30 @@ async def run(state: AgentState) -> AgentState:
         state = await _assess_evidence_quality(state)
         state = await _generate_method_tradeoffs(state)
         state = await _write_files(state)
+        cv = state["context_variables"]
+        arch = cv.get("architecture", "")
+        algo = cv.get("algorithm", "")
+        eq = cv.get("evidence_quality", "")
+        tradeoffs = cv.get("method_tradeoffs", "")
+        lines = [
+            "# Method Design\n\n",
+            f"## Architecture\n{arch[:800]}\n\n",
+            f"## Algorithm\n{algo[:500]}\n\n",
+            f"## Evidence Quality\n{eq}\n\n",
+            f"## Trade-offs\n{tradeoffs}",
+        ]
+        summary = "".join(lines)
+        if len(summary) > 3000:
+            summary = summary[:3000]
         result = AgentResult(
             agent_name="method_design",
             status="success",
             output={
-                "summary": "Method design complete: architecture, algorithm, GRADE evidence quality, tradeoffs, and references generated.",
-                "architecture": state["context_variables"].get("architecture", ""),
-                "algorithm": state["context_variables"].get("algorithm", ""),
-                "evidence_quality": state["context_variables"].get("evidence_quality", ""),
-                "method_tradeoffs": state["context_variables"].get("method_tradeoffs", ""),
+                "summary": summary,
+                "architecture": arch,
+                "algorithm": algo,
+                "evidence_quality": eq,
+                "method_tradeoffs": tradeoffs,
             },
             files=[
                 "user_data/method_design.md",

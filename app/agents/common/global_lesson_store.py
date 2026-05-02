@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import dataclass, asdict
 
-from app.agents.lesson_store import Lesson
+from app.agents.common.lesson_store import Lesson
 
 
 GLOBAL_LESSONS_DIR = os.path.expanduser("~/.ai-researcher")

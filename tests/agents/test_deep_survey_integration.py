@@ -173,14 +173,13 @@ def _base_state(workspace_path: str, project_uuid: str = "test-project") -> dict
         "step_outputs": {},
         "result": None,
         "retry_count": 0,
-        "mode": "execute",
         "token_log": [],
     }
 
 
 @pytest.mark.asyncio
 async def test_deep_survey_full_pipeline(tmp_path, tmp_chromadb, http_mocks, monkeypatch):
-    from app.agents.deep_survey import run
+    from app.agents.discovery.deep_survey import run
     from app.memory.memory_cache import get_paper_memory
 
     workspace_path = str(tmp_path / "workspaces" / "test-project")
@@ -272,7 +271,7 @@ async def test_deep_survey_full_pipeline(tmp_path, tmp_chromadb, http_mocks, mon
 
     assert result_state["result"] is not None
     assert result_state["result"]["status"] == "success", result_state["result"].get("error", "")
-    assert "Survey complete" in result_state["result"]["output"]["summary"]
+    assert "Survey Results" in result_state["result"]["output"]["summary"]
 
     deduped = result_state["context_variables"].get("deduped_papers", [])
     assert len(deduped) == 4, f"Expected 4 deduped papers, got {len(deduped)}"
@@ -282,8 +281,7 @@ async def test_deep_survey_full_pipeline(tmp_path, tmp_chromadb, http_mocks, mon
     pm = get_paper_memory(workspace_path)
     assert pm.count(pm.COLLECTION) > 0, "No chunks indexed to ChromaDB"
 
-    ws_root = Path(workspace_path).parent.parent
-    out_dir = ws_root / state["project_uuid"] / "search_results"
+    out_dir = Path(workspace_path) / "search_results"
     assert (out_dir / "papers.json").exists()
     assert (out_dir / "survey_summary.md").exists()
     assert (out_dir / "githubs.json").exists()
@@ -294,7 +292,7 @@ async def test_deep_survey_full_pipeline(tmp_path, tmp_chromadb, http_mocks, mon
 
 @pytest.mark.asyncio
 async def test_deep_survey_empty_results(tmp_path, tmp_chromadb, http_mocks):
-    from app.agents.deep_survey import run
+    from app.agents.discovery.deep_survey import run
 
     workspace_path = str(tmp_path / "workspaces" / "empty-project")
     os.makedirs(workspace_path, exist_ok=True)
@@ -314,7 +312,7 @@ async def test_deep_survey_empty_results(tmp_path, tmp_chromadb, http_mocks):
 
 @pytest.mark.asyncio
 async def test_deep_survey_api_errors(tmp_path, tmp_chromadb, http_mocks, monkeypatch):
-    from app.agents.deep_survey import run
+    from app.agents.discovery.deep_survey import run
 
     workspace_path = str(tmp_path / "workspaces" / "error-project")
     os.makedirs(workspace_path, exist_ok=True)
@@ -390,7 +388,7 @@ async def test_deep_survey_rate_limit_handling(http_mocks, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_deep_survey_multi_turn_dedup(tmp_path, tmp_chromadb, http_mocks):
-    from app.agents.deep_survey import run
+    from app.agents.discovery.deep_survey import run
     from app.memory.memory_cache import get_paper_memory
 
     workspace_path = str(tmp_path / "workspaces" / "multiturn-project")
@@ -551,7 +549,7 @@ async def test_paper_memory_indexing(tmp_path, tmp_chromadb):
 
 
 def test_deduplicate_function():
-    from app.agents.deep_survey import _deduplicate
+    from app.agents.discovery.deep_survey import _deduplicate
 
     papers = [
         {"arxiv_id": "1234.56789", "title": "Paper A", "abstract": "A"},

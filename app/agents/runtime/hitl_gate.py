@@ -37,7 +37,7 @@ def _to_gate_dict(row) -> dict | None:
 
 class HITLGateManager:
     def should_gate(self, agent_name: str, gates_enabled: bool) -> bool:
-        """True if agent has a gate AND gates are globally enabled."""
+        """Return True when gating is enabled and the agent is in the gate map."""
         return gates_enabled and agent_name in VALID_AGENTS
 
     def create_gate(

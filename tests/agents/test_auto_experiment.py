@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.auto_experiment import run
+from app.agents.execution.auto_experiment import run
 
 
 def _base_state() -> dict:
@@ -48,10 +48,10 @@ async def test_auto_experiment_success(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
-    monkeypatch.setattr("app.agents.auto_experiment._plan_experiment", _plan)
-    monkeypatch.setattr("app.agents.auto_experiment._execute_all_steps", _exec)
-    monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._plan_experiment", _plan)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._execute_all_steps", _exec)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -86,10 +86,10 @@ async def test_auto_experiment_partial(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
-    monkeypatch.setattr("app.agents.auto_experiment._plan_experiment", _plan)
-    monkeypatch.setattr("app.agents.auto_experiment._execute_all_steps", _exec)
-    monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._plan_experiment", _plan)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._execute_all_steps", _exec)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "partial"

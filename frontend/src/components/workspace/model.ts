@@ -1,10 +1,27 @@
 export type PreviewKind = "text" | "pdf" | "image" | "notebook" | "unsupported";
 
+export type RuntimeLogKind = "analyze" | "operate" | "extract" | "fault" | "result";
+
+export interface RuntimeLogEntry {
+  type: "log";
+  kind: RuntimeLogKind;
+  title: string;
+  detail: string;
+  text: string;
+  timestamp: string;
+  agent?: string;
+  step?: string;
+  step_number?: number;
+  total_steps?: number;
+  metadata?: Record<string, string | number | boolean | null>;
+}
+
 export interface WorkspaceNode {
   name: string;
   path: string;
   size: number;
   ext: string;
+  previewKind?: PreviewKind;
 }
 
 export interface WorkspaceFolderTreeNode {

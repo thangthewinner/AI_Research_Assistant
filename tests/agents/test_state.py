@@ -1,6 +1,6 @@
 from __future__ import annotations
 import pytest
-from app.agents.state import AgentState, AgentResult
+from app.agents.runtime.state import AgentState, AgentResult
 
 
 def test_agent_state_creation():

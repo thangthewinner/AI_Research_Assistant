@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.method_design import run
+from app.agents.design.method_design import run
 
 
 def _base_state() -> dict:
@@ -27,12 +27,12 @@ async def test_method_design_contract_success_structure(monkeypatch):
     async def _pass(s):
         return s
 
-    monkeypatch.setattr("app.agents.method_design._load_context", _pass)
-    monkeypatch.setattr("app.agents.method_design._design_architecture", _pass)
-    monkeypatch.setattr("app.agents.method_design._design_algorithm", _pass)
-    monkeypatch.setattr("app.agents.method_design._assess_evidence_quality", _pass)
-    monkeypatch.setattr("app.agents.method_design._generate_method_tradeoffs", _pass)
-    monkeypatch.setattr("app.agents.method_design._write_files", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._load_context", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._design_architecture", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._design_algorithm", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._assess_evidence_quality", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._generate_method_tradeoffs", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._write_files", _pass)
 
     out = await run(_base_state())
     result = out["result"]
@@ -58,7 +58,7 @@ async def test_method_design_contract_failure_structure(monkeypatch):
     async def _fail(s):
         raise ValueError("test failure")
 
-    monkeypatch.setattr("app.agents.method_design._load_context", _fail)
+    monkeypatch.setattr("app.agents.design.method_design._load_context", _fail)
 
     out = await run(_base_state())
     result = out["result"]
@@ -79,12 +79,12 @@ async def test_method_design_contract_output_keys(monkeypatch):
     async def _pass(s):
         return s
 
-    monkeypatch.setattr("app.agents.method_design._load_context", _pass)
-    monkeypatch.setattr("app.agents.method_design._design_architecture", _pass)
-    monkeypatch.setattr("app.agents.method_design._design_algorithm", _pass)
-    monkeypatch.setattr("app.agents.method_design._assess_evidence_quality", _pass)
-    monkeypatch.setattr("app.agents.method_design._generate_method_tradeoffs", _pass)
-    monkeypatch.setattr("app.agents.method_design._write_files", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._load_context", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._design_architecture", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._design_algorithm", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._assess_evidence_quality", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._generate_method_tradeoffs", _pass)
+    monkeypatch.setattr("app.agents.design.method_design._write_files", _pass)
 
     out = await run(_base_state())
     output = out["result"]["output"]

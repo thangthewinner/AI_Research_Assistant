@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.data_analysis import run
+from app.agents.analysis.data_analysis import run
 
 
 def _base_state() -> dict:
@@ -45,10 +45,10 @@ async def test_data_analysis_success(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.data_analysis._read_dataset", _read)
-    monkeypatch.setattr("app.agents.data_analysis._plan_analysis", _plan)
-    monkeypatch.setattr("app.agents.data_analysis._execute_sections", _exec)
-    monkeypatch.setattr("app.agents.data_analysis._write_report", _write)
+    monkeypatch.setattr("app.agents.analysis.data_analysis._read_dataset", _read)
+    monkeypatch.setattr("app.agents.analysis.data_analysis._plan_analysis", _plan)
+    monkeypatch.setattr("app.agents.analysis.data_analysis._execute_sections", _exec)
+    monkeypatch.setattr("app.agents.analysis.data_analysis._write_report", _write)
 
     out = await run(_base_state())
     assert out["result"]["status"] == "success"
@@ -67,6 +67,6 @@ async def test_data_analysis_early_fail_returns_state(monkeypatch):
             },
         }
 
-    monkeypatch.setattr("app.agents.data_analysis._read_dataset", _read_fail)
+    monkeypatch.setattr("app.agents.analysis.data_analysis._read_dataset", _read_fail)
     out = await run(_base_state())
     assert out["result"]["status"] == "failed"

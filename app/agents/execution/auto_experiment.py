@@ -5,11 +5,11 @@ import json
 import os
 import re
 
-from app.agents._helpers import llm_call, prune_context, strip_code_fences, workspace_root
-from app.agents.base import case_not_resolved, case_partial, case_resolved
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common._helpers import llm_call, prune_context, strip_code_fences, workspace_root
+from app.agents.common.base import case_not_resolved, case_partial, case_resolved
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 
 
@@ -465,6 +465,33 @@ async def run(state: AgentState) -> AgentState:
             "reproducibility_score": reproducibility,
         }
 
+        def _build_summary(sc: int, tot: int, status_label: str) -> str:
+            steps = cv.get("experiment_steps", [])
+            rows = []
+            for i, r in enumerate(step_results):
+                name = steps[i].get("name", f"step_{i}") if i < len(steps) else f"step_{i}"
+                icon = "✅" if r.get("success") else "❌"
+                rows.append(f"| {name} | {icon} |")
+            repro = reproducibility.get("score", "N/A")
+            step_table = "\n".join(["| Step | Status |", "|------|--------|"] + rows)
+            outputs = []
+            for i, r in enumerate(step_results[:2]):
+                if r.get("success") and r.get("output"):
+                    outputs.append(f"**{steps[i].get('name', f'step_{i}')} output:**\n{r['output'][:300]}")
+            output_text = "\n\n".join(outputs)
+            lines = [
+                f"# Experiment Results\n\n",
+                f"**Status:** {status_label} ({sc}/{tot} steps)\n\n",
+                f"## Step Results\n{step_table}\n\n",
+                f"**Reproducibility Score:** {repro}\n\n",
+            ]
+            if output_text:
+                lines.append(f"## Step Outputs\n{output_text}")
+            summary = "".join(lines)
+            if len(summary) > 3000:
+                summary = summary[:3000]
+            return summary
+
         if total == 0:
             return {
                 **state,
@@ -482,7 +509,7 @@ async def run(state: AgentState) -> AgentState:
                     agent_name="auto_experiment",
                     status="success",
                     output={
-                        "summary": f"Experiment complete: {success_count}/{total} steps succeeded.",
+                        "summary": _build_summary(success_count, total, "Success"),
                         **experiment_output,
                     },
                     files=output_files,
@@ -497,7 +524,7 @@ async def run(state: AgentState) -> AgentState:
                     agent_name="auto_experiment",
                     status="partial",
                     output={
-                        "summary": f"Experiment partial: {success_count}/{total} steps succeeded.",
+                        "summary": _build_summary(success_count, total, "Partial"),
                         **experiment_output,
                     },
                     files=output_files,
@@ -511,7 +538,7 @@ async def run(state: AgentState) -> AgentState:
                 agent_name="auto_experiment",
                 status="failed",
                 output={
-                    "summary": f"All {total} experiment steps failed after retries.",
+                    "summary": _build_summary(success_count, total, "Failed"),
                     **experiment_output,
                 },
                 error=f"All {total} experiment steps failed after retries.",

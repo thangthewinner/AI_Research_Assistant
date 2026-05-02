@@ -31,5 +31,4 @@ class AgentState(TypedDict):
     step_outputs: dict[str, str]
     result: AgentResult | None
     retry_count: int
-    mode: Literal["ask", "plan", "execute"]
     token_log: list[TokenUsage]  # accumulated per-call token usage

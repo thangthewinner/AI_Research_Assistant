@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 
-from app.agents._helpers import (
+from app.agents.common._helpers import (
     extract_key_results,
     format_refs,
     llm_call,
@@ -13,10 +13,10 @@ from app.agents._helpers import (
     query_paper_memory,
     workspace_root,
 )
-from app.agents.base import case_not_resolved, case_partial, case_resolved
-from app.agents.contracts import AgentResult
-from app.agents.prompts import format_prompt, load_prompt
-from app.agents.state import AgentState
+from app.agents.common.base import case_not_resolved, case_partial, case_resolved
+from app.agents.common.contracts import AgentResult
+from app.agents.common.prompts import format_prompt, load_prompt
+from app.agents.runtime.state import AgentState
 from app.core.config import get_settings
 
 
@@ -132,7 +132,7 @@ async def _assemble_latex(state: AgentState) -> AgentState:
     os.makedirs(latex_dir, exist_ok=True)
 
     # Copy bundled template if it exists
-    template_dir = os.path.join(os.path.dirname(__file__), "..", "templates", "latex")
+    template_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "templates", "latex")
     if os.path.isdir(template_dir):
         copy_template_to_project(template_dir, latex_dir)
         main_tex = os.path.join(latex_dir, "main.tex")
@@ -350,11 +350,27 @@ async def run(state: AgentState) -> AgentState:  # noqa: C901
         ]
 
         if cv.get("pdf_success"):
+            abstract_file = os.path.join(state["workspace_path"], "writing_space", "latex", "sections", "abstract.tex")
+            abstract_preview = ""
+            if os.path.exists(abstract_file):
+                with open(abstract_file) as f:
+                    abstract_preview = f.read()[:300]
+            section_list = "\n".join(f"- `{s}`" for s in section_files)
+            lines = [
+                "# Paper Generated\n\n",
+                "**Status:** PDF compiled ✅\n\n",
+                f"**Sections ({len(section_files)}):**\n{section_list}\n\n",
+            ]
+            if abstract_preview:
+                lines.append(f"## Abstract Preview\n```\n{abstract_preview}\n```\n")
+            summary = "".join(lines)
+            if len(summary) > 3000:
+                summary = summary[:3000]
             result = AgentResult(
                 agent_name="paper_writing",
                 status="success",
                 output={
-                    "summary": "Paper written and PDF compiled successfully.",
+                    "summary": summary,
                     "latex_sections": section_files,
                     "pdf_path": "deliverables/paper.pdf",
                 },
@@ -362,11 +378,22 @@ async def run(state: AgentState) -> AgentState:  # noqa: C901
                 token_usage={},
             )
         else:
+            compile_log = cv.get("compile_log", "No log available.")
+            section_list = "\n".join(f"- `{s}`" for s in section_files)
+            lines = [
+                "# Paper Generated\n\n",
+                "**Status:** PDF compilation failed ❌\n\n",
+                f"**Sections ({len(section_files)}):**\n{section_list}\n\n",
+                f"## Compilation Error\n{compile_log[:500]}\n",
+            ]
+            summary = "".join(lines)
+            if len(summary) > 3000:
+                summary = summary[:3000]
             result = AgentResult(
                 agent_name="paper_writing",
                 status="partial",
                 output={
-                    "summary": "LaTeX sections written but PDF compilation failed.",
+                    "summary": summary,
                     "latex_sections": section_files,
                 },
                 files=section_files,

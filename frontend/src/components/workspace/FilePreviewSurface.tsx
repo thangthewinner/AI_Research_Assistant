@@ -18,7 +18,11 @@ export function FilePreviewSurface({ file }: FilePreviewSurfaceProps) {
     case "text":
       return <TextPreview content={file.content} />;
     case "pdf":
-      return <PdfPreview path={file.path} assetUrl={file.assetUrl} />;
+      return (
+        <div className="h-full overflow-hidden">
+          <PdfPreview path={file.path} assetUrl={file.assetUrl} />
+        </div>
+      );
     case "image":
       return <ImagePreview path={file.path} assetUrl={file.assetUrl} />;
     case "notebook":

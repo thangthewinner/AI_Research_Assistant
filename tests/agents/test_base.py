@@ -1,12 +1,12 @@
 from __future__ import annotations
 import pytest
-from app.agents.base import (
+from app.agents.common.base import (
     case_resolved,
     case_partial,
     case_not_resolved,
     route_termination,
 )
-from app.agents.state import AgentState
+from app.agents.runtime.state import AgentState
 
 
 def test_case_resolved_sets_result():

@@ -310,28 +310,45 @@ export function ChatComposer({
 
     editor.focus();
     const sel = window.getSelection();
+    let range: Range | null = null;
+
     if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
-      if (editor.contains(range.commonAncestorContainer)) {
-        const textNode = document.createTextNode("@");
-        range.insertNode(textNode);
-        range.setStartAfter(textNode);
-        range.setEndAfter(textNode);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      } else {
-        const textNode = document.createTextNode("@");
-        editor.appendChild(textNode);
-        range.selectNodeContents(textNode);
-        range.collapse(false);
-        sel.removeAllRanges();
+      const currentRange = sel.getRangeAt(0);
+      if (editor.contains(currentRange.commonAncestorContainer)) {
+        range = currentRange;
+      }
+    }
+
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      sel?.removeAllRanges();
+      if (sel) {
         sel.addRange(range);
       }
-    } else {
-      editor.appendChild(document.createTextNode("@"));
     }
+
+    const textNode = document.createTextNode("@");
+    range.insertNode(textNode);
+    range.setStartAfter(textNode);
+    range.setEndAfter(textNode);
+
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+
+    const atRange = document.createRange();
+    atRange.setStart(textNode, 0);
+    atRange.setEnd(textNode, 1);
+    mentionRangeRef.current = atRange;
+    setMentionQuery("");
+    setMentionIndex(0);
+    setShowMention(true);
+
     syncEditorState(editor);
-    checkMention();
+    adjustHeight();
   };
 
   const handleAttachmentInput = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -403,35 +420,38 @@ export function ChatComposer({
       </div>
 
       <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={appendMentionTrigger}
+          disabled={streaming}
+          className="px-2 text-xs text-slate-500 hover:text-indigo-600"
+          title="Mention an agent"
+        >
+          <AtSign className="w-4 h-4" />
+          <span>Mention</span>
+        </Button>
         <input
           ref={fileInputRef}
           type="file"
           multiple
           className="hidden"
           onChange={handleAttachmentInput}
-          aria-label="Add attachments"
+          aria-label="Upload files"
         />
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
           onClick={() => fileInputRef.current?.click()}
           disabled={streaming}
-          aria-label="Add attachments"
+          aria-label="Upload files"
+          className="border-dashed border-slate-300 bg-slate-50 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
         >
           <Paperclip className="w-4 h-4" />
-          <span>Attach</span>
+          <span>Upload files</span>
         </Button>
-        <button
-          type="button"
-          onClick={appendMentionTrigger}
-          disabled={streaming}
-          className="flex items-center gap-1 text-xs text-slate-500 hover:text-indigo-600 disabled:opacity-30 px-2 py-1 rounded hover:bg-slate-50 transition-colors"
-          title="Mention an agent"
-        >
-          <AtSign className="w-4 h-4" />
-          <span>Mention</span>
-        </button>
       </div>
 
       {activeAgents.length > 0 && (

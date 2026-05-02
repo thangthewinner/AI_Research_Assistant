@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agents.auto_experiment import run
+from app.agents.execution.auto_experiment import run
 
 
 def _base_state() -> dict:
@@ -68,10 +68,10 @@ async def test_contract_success_structure(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
-    monkeypatch.setattr("app.agents.auto_experiment._plan_experiment", _plan)
-    monkeypatch.setattr("app.agents.auto_experiment._execute_all_steps", _exec)
-    monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._plan_experiment", _plan)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._execute_all_steps", _exec)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
     _assert_agent_result_structure(out["result"])
@@ -112,10 +112,10 @@ async def test_contract_partial_structure(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
-    monkeypatch.setattr("app.agents.auto_experiment._plan_experiment", _plan)
-    monkeypatch.setattr("app.agents.auto_experiment._execute_all_steps", _exec)
-    monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._plan_experiment", _plan)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._execute_all_steps", _exec)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
     _assert_agent_result_structure(out["result"])
@@ -153,10 +153,10 @@ async def test_contract_failed_structure(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
-    monkeypatch.setattr("app.agents.auto_experiment._plan_experiment", _plan)
-    monkeypatch.setattr("app.agents.auto_experiment._execute_all_steps", _exec)
-    monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._plan_experiment", _plan)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._execute_all_steps", _exec)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
     _assert_agent_result_structure(out["result"])
@@ -193,10 +193,10 @@ async def test_contract_no_steps_structure(monkeypatch):
     async def _write(s):
         return s
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
-    monkeypatch.setattr("app.agents.auto_experiment._plan_experiment", _plan)
-    monkeypatch.setattr("app.agents.auto_experiment._execute_all_steps", _exec)
-    monkeypatch.setattr("app.agents.auto_experiment._write_results", _write)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._plan_experiment", _plan)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._execute_all_steps", _exec)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._write_results", _write)
 
     out = await run(_base_state())
     _assert_agent_result_structure(out["result"])
@@ -209,7 +209,7 @@ async def test_contract_crash_structure(monkeypatch):
     async def _setup(s):
         raise RuntimeError("test crash")
 
-    monkeypatch.setattr("app.agents.auto_experiment._setup_env", _setup)
+    monkeypatch.setattr("app.agents.execution.auto_experiment._setup_env", _setup)
 
     out = await run(_base_state())
     _assert_agent_result_structure(out["result"])
