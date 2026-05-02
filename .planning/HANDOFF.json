@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "timestamp": "2026-05-02T09:51:43.031Z",
+  "timestamp": "2026-05-02T10:36:38.045Z",
   "phase": "review",
   "phase_name": "stabilization_execution",
   "phase_dir": null,
@@ -25,13 +25,13 @@
       "id": 3,
       "name": "Slice C — backend test isolation and live-test split",
       "status": "in_progress",
-      "progress": "Added isolated API test fixture in tests/api/conftest.py, rewired tests/api/test_workspace.py and much of tests/api/test_chat.py to temp workspace_root/temp DB. Fixed app/api/routers/workspace.py to honor configured workspace_root. tests/api/test_workspace.py now passes. tests/api/test_chat.py down to 2 failures, both in attachment persistence path because app/api/routers/chat.py still resolves attachment paths against default repo workspace instead of configured workspace_root."
+      "progress": "Finished API workspace_root isolation for workspace and chat routers. Added isolated API fixture in tests/api/conftest.py. Fixed attachment path helper plumbing in app/api/routers/chat.py. Added runtime fallback in app/memory/vector_memory.py so memory and deep survey integration tests no longer fail when OpenAI embeddings are unavailable or quota-limited. Verified tests/api/test_workspace.py, tests/api/test_chat.py, tests/memory, and tests/agents/test_deep_survey_integration.py are green."
     }
   ],
   "remaining_tasks": [
     {
       "id": 3,
-      "name": "Slice C — finish chat attachment path isolation and classify live/backend test split",
+      "name": "Slice C — rerun full backend suite and decide any remaining deterministic vs integration gating",
       "status": "in_progress"
     },
     {
@@ -42,9 +42,9 @@
   ],
   "blockers": [
     {
-      "description": "Conversation context near exhaustion. Stopped at natural boundary during app/api/routers/chat.py attachment isolation fix.",
+      "description": "Conversation context at roughly 70% used. Natural pause taken before starting another broad verification/fix cycle.",
       "type": "technical",
-      "workaround": "Resume with fresh context and finish chat.py workspace_root plumbing before broader Slice C work."
+      "workaround": "Resume with fresh context and start by rerunning full backend suite in worktree."
     }
   ],
   "human_actions_pending": [],
@@ -65,15 +65,18 @@
       "phase": "review"
     },
     {
-      "decision": "For Slice C, isolate tests by honoring configurable workspace_root instead of changing every app path to temp-only behavior.",
+      "decision": "For Slice C, isolate tests by honoring configurable workspace_root instead of changing production path semantics.",
       "rationale": "This keeps production semantics intact while making tests public-safe and deterministic.",
+      "phase": "review"
+    },
+    {
+      "decision": "Made VectorMemory fall back at embedding call time, not only constructor time.",
+      "rationale": "OpenAI client creation can succeed while later embeddings.create fails due to missing quota or unavailable API; runtime fallback keeps tests and local usage resilient.",
       "phase": "review"
     }
   ],
   "uncommitted_files": [
     "main: workspaces/data.db",
-    "main: workspaces/data.db-wal",
-    "main: workspaces/data.db-shm",
     "main: frontend/workspaces/",
     "worktree .worktrees/slice-a-runtime-hygiene: .gitignore",
     "worktree .worktrees/slice-a-runtime-hygiene: app/agents/__init__.py",
@@ -90,11 +93,12 @@
     "worktree .worktrees/slice-a-runtime-hygiene: app/agents/writing/paper_writing.py",
     "worktree .worktrees/slice-a-runtime-hygiene: app/api/routers/chat.py",
     "worktree .worktrees/slice-a-runtime-hygiene: app/api/routers/workspace.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/memory/vector_memory.py",
     "worktree .worktrees/slice-a-runtime-hygiene: tests/api/conftest.py",
     "worktree .worktrees/slice-a-runtime-hygiene: tests/api/test_chat.py",
     "worktree .worktrees/slice-a-runtime-hygiene: tests/api/test_workspace.py",
     "worktree .worktrees/slice-a-runtime-hygiene: workspaces/data.db (staged deletion)"
   ],
-  "next_action": "Resume in .worktrees/slice-a-runtime-hygiene. Finish app/api/routers/chat.py attachment isolation by threading workspace_root through _prepare_attachments() and _get_unique_attachment_path(), passing it into resolve_safe_path(). Then rerun uv run pytest tests/api/test_chat.py -q in worktree.",
-  "context_notes": "Slice B fully landed and validated. Slice C proved bigger issue is not all backend tests, but API tests silently hardcoding repo-root runtime state. workspace router already fixed. Remaining break now concentrated in chat attachment path helpers. Finish that small plumbing change first, then continue classifying broader live/provider-sensitive backend tests."
+  "next_action": "Resume in .worktrees/slice-a-runtime-hygiene. Rerun `uv run pytest tests -q` in worktree to measure full backend state after Slice C fixes, then classify any remaining failures into deterministic bugs versus explicit integration gating before touching Slice D.",
+  "context_notes": "Slice C core insight held: biggest issue was hidden coupling to repo-root workspace state and external embedding assumptions, not broad test flakiness. Workspace router/chat helper plumbing now fixed. Memory and deep survey integration failures traced to VectorMemory assuming OpenAI embeddings remain available after client init; runtime fallback removed that coupling. Best resume move is broad backend suite rerun from this stronger baseline, not more piecemeal speculation."
 }
