@@ -1,11 +1,11 @@
 {
   "version": "1.0",
-  "timestamp": "2026-05-02T08:37:28.332Z",
+  "timestamp": "2026-05-02T09:51:43.031Z",
   "phase": "review",
   "phase_name": "stabilization_execution",
   "phase_dir": null,
   "plan": 1,
-  "task": 2,
+  "task": 3,
   "total_tasks": 4,
   "status": "paused",
   "completed_tasks": [
@@ -17,21 +17,22 @@
     },
     {
       "id": 2,
-      "name": "Slice B — agent migration scan",
-      "status": "in_progress",
-      "progress": "Scanned package layout and imports in .worktrees/slice-a-runtime-hygiene. No obvious remaining imports to deleted flat modules. Main remaining issue is implicit import-time registration via app/agents/__init__.py plus bottom-of-file registry.register(...) side effects."
-    }
-  ],
-  "remaining_tasks": [
-    {
-      "id": 2,
-      "name": "Slice B — choose and implement registration architecture cleanup",
-      "status": "not_started"
+      "name": "Slice B — registry architecture cleanup",
+      "status": "done",
+      "progress": "Replaced import-time side-effect registration with explicit builtin agent map in app/agents/runtime/registry.py. Removed package-load imports from app/agents/__init__.py and removed bottom-of-file registry.register(...) side effects from agent modules. Targeted agent tests passed."
     },
     {
       "id": 3,
       "name": "Slice C — backend test isolation and live-test split",
-      "status": "not_started"
+      "status": "in_progress",
+      "progress": "Added isolated API test fixture in tests/api/conftest.py, rewired tests/api/test_workspace.py and much of tests/api/test_chat.py to temp workspace_root/temp DB. Fixed app/api/routers/workspace.py to honor configured workspace_root. tests/api/test_workspace.py now passes. tests/api/test_chat.py down to 2 failures, both in attachment persistence path because app/api/routers/chat.py still resolves attachment paths against default repo workspace instead of configured workspace_root."
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 3,
+      "name": "Slice C — finish chat attachment path isolation and classify live/backend test split",
+      "status": "in_progress"
     },
     {
       "id": 4,
@@ -41,25 +42,32 @@
   ],
   "blockers": [
     {
-      "description": "Current session context is near exhaustion, so deeper Slice B implementation was intentionally stopped at natural boundary after scan.",
+      "description": "Conversation context near exhaustion. Stopped at natural boundary during app/api/routers/chat.py attachment isolation fix.",
       "type": "technical",
-      "workaround": "Resume with fresh context and continue only Slice B."
+      "workaround": "Resume with fresh context and finish chat.py workspace_root plumbing before broader Slice C work."
     }
   ],
   "human_actions_pending": [],
   "decisions": [
     {
-      "decision": "Preserved dirty refactor baseline before continuing stabilization work.",
-      "rationale": "Initial clean worktree was stale versus current local refactor. Created baseline commit eb659ba before recreating Slice A worktree.",
+      "decision": "Preserved dirty refactor baseline before isolated execution work.",
+      "rationale": "Original clean worktree was stale relative to uncommitted refactor; baseline commit eb659ba avoided misleading slice work.",
       "phase": "review"
     },
     {
-      "decision": "Kept Slice A intentionally narrow: only ignore/untrack runtime DB artifacts.",
-      "rationale": "Avoid mixing repo hygiene with broader import-time DB lifecycle refactor."
+      "decision": "Kept Slice A narrow: ignore/untrack runtime artifacts only.",
+      "rationale": "Avoided mixing repo hygiene with broader DB lifecycle refactor.",
+      "phase": "review"
     },
     {
-      "decision": "Reframed Slice B from path cleanup to registry architecture cleanup.",
-      "rationale": "Migration path names are mostly consistent now; real remaining weakness is implicit side-effect registration model."
+      "decision": "Solved Slice B with explicit builtin registration map in registry, not more side-effect imports.",
+      "rationale": "Package migration was mostly complete; real weakness was implicit import-order registration.",
+      "phase": "review"
+    },
+    {
+      "decision": "For Slice C, isolate tests by honoring configurable workspace_root instead of changing every app path to temp-only behavior.",
+      "rationale": "This keeps production semantics intact while making tests public-safe and deterministic.",
+      "phase": "review"
     }
   ],
   "uncommitted_files": [
@@ -68,8 +76,25 @@
     "main: workspaces/data.db-shm",
     "main: frontend/workspaces/",
     "worktree .worktrees/slice-a-runtime-hygiene: .gitignore",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/__init__.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/analysis/data_analysis.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/design/method_design.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/ask_agent.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/code_mapper.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/deep_survey.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/idea_spark.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/paper_reader.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/execution/auto_experiment.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/execution/reproduce_paper.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/runtime/registry.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/writing/paper_writing.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/api/routers/chat.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/api/routers/workspace.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: tests/api/conftest.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: tests/api/test_chat.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: tests/api/test_workspace.py",
     "worktree .worktrees/slice-a-runtime-hygiene: workspaces/data.db (staged deletion)"
   ],
-  "next_action": "Resume in .worktrees/slice-a-runtime-hygiene. Start by reading app/agents/__init__.py and app/agents/runtime/registry.py, then choose one direction for Slice B: explicit registration bootstrap or isolated side-effect registration module. Implement only that cleanup slice before moving to Slice C.",
-  "context_notes": "Slice A succeeded: runtime DB file no longer tracked in worktree and ignore rules cover local tool/runtime artifacts. Slice B scan showed package migration itself is mostly done; architecture smell now centered on registry side effects and implicit package import behavior."
+  "next_action": "Resume in .worktrees/slice-a-runtime-hygiene. Finish app/api/routers/chat.py attachment isolation by threading workspace_root through _prepare_attachments() and _get_unique_attachment_path(), passing it into resolve_safe_path(). Then rerun uv run pytest tests/api/test_chat.py -q in worktree.",
+  "context_notes": "Slice B fully landed and validated. Slice C proved bigger issue is not all backend tests, but API tests silently hardcoding repo-root runtime state. workspace router already fixed. Remaining break now concentrated in chat attachment path helpers. Finish that small plumbing change first, then continue classifying broader live/provider-sensitive backend tests."
 }
