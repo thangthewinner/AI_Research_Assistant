@@ -161,6 +161,39 @@ export async function updateSettings(settings: Record<string, unknown>) {
   return res.json();
 }
 
+function parseSseFrame(frame: string): ChatStreamEvent | null {
+  let eventType = "message";
+  const dataLines: string[] = [];
+
+  for (const rawLine of frame.split("\n")) {
+    if (!rawLine || rawLine.startsWith(":")) {
+      continue;
+    }
+
+    if (rawLine.startsWith("event:")) {
+      eventType = rawLine.slice(6).trim() || "message";
+      continue;
+    }
+
+    if (rawLine.startsWith("data:")) {
+      dataLines.push(rawLine.slice(5).trimStart());
+    }
+  }
+
+  if (dataLines.length === 0) {
+    return null;
+  }
+
+  try {
+    return {
+      eventType,
+      data: JSON.parse(dataLines.join("\n")),
+    } as ChatStreamEvent;
+  } catch {
+    return null;
+  }
+}
+
 export async function* streamChat({
   agentKey,
   message,
@@ -197,36 +230,23 @@ export async function* streamChat({
       const { done, value } = await reader.read();
       if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n?|\n/g, "\n");
 
-      while (buffer.includes("\n")) {
-        const lineEnd = buffer.indexOf("\n");
-        const line = buffer.slice(0, lineEnd);
-        buffer = buffer.slice(lineEnd + 1);
+      while (buffer.includes("\n\n")) {
+        const frameEnd = buffer.indexOf("\n\n");
+        const frame = buffer.slice(0, frameEnd);
+        buffer = buffer.slice(frameEnd + 2);
 
-        if (line.startsWith("event:")) {
-          const eventType = line.slice(6).trim();
-          let dataLine = "";
-          while (buffer.startsWith("data:")) {
-            const dataLineEnd = buffer.indexOf("\n");
-            if (dataLineEnd === -1) {
-              dataLine = buffer.slice(5);
-              buffer = "";
-              break;
-            }
-            dataLine = buffer.slice(5, dataLineEnd);
-            buffer = buffer.slice(dataLineEnd + 1);
-            break;
-          }
-          if (dataLine) {
-            try {
-              yield { eventType, data: JSON.parse(dataLine) } as ChatStreamEvent;
-            } catch {
-              // Malformed JSON, skip
-            }
-          }
+        const parsed = parseSseFrame(frame);
+        if (parsed) {
+          yield parsed;
         }
       }
+    }
+
+    const parsed = parseSseFrame(buffer);
+    if (parsed) {
+      yield parsed;
     }
   } finally {
     reader.cancel().catch(() => {});

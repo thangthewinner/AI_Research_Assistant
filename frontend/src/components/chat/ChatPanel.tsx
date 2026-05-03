@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Loader2, User } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { fetchProject, streamChat, type ChatAttachment, type ChatMessage } from "@/lib/api";
@@ -14,10 +14,32 @@ interface ChatPanelProps {
   activeProject: string | null;
   onSelectProject: (uuid: string) => void;
   onProjectCreated: () => void;
-  onLog: (entry: RuntimeLogEntry) => void;
-  onClearLogs: () => void;
+  onLog: (projectKey: string, entry: RuntimeLogEntry) => void;
+  onClearLogs: (projectKey: string) => void;
   onOpenAttachment: (path: string) => void;
   onMessageSent: () => void;
+}
+
+const DRAFT_PROJECT_KEY = "__draft__";
+
+function projectKey(projectId: string | null) {
+  return projectId ?? DRAFT_PROJECT_KEY;
+}
+
+function moveProjectMessages(
+  state: Record<string, ChatMessage[]>,
+  fromKey: string,
+  toKey: string
+): Record<string, ChatMessage[]> {
+  if (fromKey === toKey || !state[fromKey]) {
+    return state;
+  }
+
+  const { [fromKey]: messages, ...rest } = state;
+  return {
+    ...rest,
+    [toKey]: messages,
+  };
 }
 
 export function ChatPanel({
@@ -29,84 +51,126 @@ export function ChatPanel({
   onOpenAttachment,
   onMessageSent,
 }: ChatPanelProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [streaming, setStreaming] = useState(false);
+  const [messageStateByProject, setMessageStateByProject] = useState<Record<string, ChatMessage[]>>({});
+  const [streamingProjectKey, setStreamingProjectKey] = useState<string | null>(null);
   const [pendingAttachmentsState, setPendingAttachmentsState] = useState<{ projectId: string | null; files: File[] }>({
     projectId: activeProject,
     files: [],
   });
   const abortControllerRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const historyRequestIdRef = useRef(0);
+  const currentProjectRef = useRef<string | null>(activeProject);
+
+  const activeProjectKey = projectKey(activeProject);
+  const activeMessages = useMemo(() => messageStateByProject[activeProjectKey] ?? [], [messageStateByProject, activeProjectKey]);
+  const streaming = streamingProjectKey === activeProjectKey;
+
+  const updateProjectMessages = useCallback((targetKey: string, updater: (messages: ChatMessage[]) => ChatMessage[]) => {
+    setMessageStateByProject((prev) => ({
+      ...prev,
+      [targetKey]: updater(prev[targetKey] ?? []),
+    }));
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    currentProjectRef.current = activeProject;
+  }, [activeProject]);
+
+  useEffect(() => {
+    abortControllerRef.current?.abort();
+  }, [activeProjectKey]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const requestId = ++historyRequestIdRef.current;
 
     async function loadCurrentHistory() {
       if (!activeProject) {
-        if (!cancelled) {
-          setMessages([]);
-        }
         return;
       }
 
       try {
         const data = await fetchProject(activeProject);
-        if (!cancelled) {
-          setMessages(data.messages || []);
+        if (historyRequestIdRef.current !== requestId) {
+          return;
         }
+        setMessageStateByProject((prev) => {
+          if (prev[activeProject]?.length) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [activeProject]: data.messages || [],
+          };
+        });
       } catch (err) {
         console.error("Failed to load history:", err);
-        if (!cancelled) {
-          setMessages([]);
+        if (historyRequestIdRef.current !== requestId) {
+          return;
         }
+        setMessageStateByProject((prev) => {
+          if (prev[activeProject]?.length) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [activeProject]: [],
+          };
+        });
       }
     }
 
     void loadCurrentHistory();
-
-    return () => {
-      cancelled = true;
-    };
   }, [activeProject]);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages]);
-
-
+  }, [activeMessages]);
 
   const pendingAttachments = pendingAttachmentsState.projectId === activeProject ? pendingAttachmentsState.files : [];
 
   const doSend = async (msg: string, sendAgent: string, attachments: File[] = []) => {
+    const sendProjectKey = projectKey(currentProjectRef.current);
+    let targetProjectKey = sendProjectKey;
 
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
-    onClearLogs();
+    onClearLogs(sendProjectKey);
+    setStreamingProjectKey(sendProjectKey);
 
-    setStreaming(true);
     let assistantContent = "";
     let sendError: Error | null = null;
-    setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
+    updateProjectMessages(sendProjectKey, (messages) => [...messages, { role: "assistant", content: "" }]);
 
     try {
       for await (const { eventType, data } of streamChat({
         agentKey: sendAgent,
         message: msg,
-        projectUuid: activeProject,
+        projectUuid: currentProjectRef.current,
         attachments,
         signal: controller.signal,
       })) {
-        if (eventType === "project") {
-          if ((data as { uuid?: string }).uuid) {
-            onSelectProject((data as { uuid: string }).uuid);
-            onProjectCreated();
-          }
+        if (eventType === "project" && (data as { uuid?: string }).uuid) {
+          const newProjectId = (data as { uuid: string }).uuid;
+          const nextProjectKey = projectKey(newProjectId);
+          targetProjectKey = nextProjectKey;
+          currentProjectRef.current = newProjectId;
+          setMessageStateByProject((prev) => moveProjectMessages(prev, sendProjectKey, nextProjectKey));
+          setStreamingProjectKey(nextProjectKey);
+          onSelectProject(newProjectId);
+          onProjectCreated();
           continue;
         }
 
         if (eventType === "log" && (data as { type?: string }).type === "log") {
-          onLog(data as RuntimeLogEntry);
+          onLog(targetProjectKey, data as RuntimeLogEntry);
           continue;
         }
 
@@ -114,8 +178,8 @@ export function ChatPanel({
           assistantContent += (data as { text: string }).text;
         }
 
-        setMessages((prev) => {
-          const copy = [...prev];
+        updateProjectMessages(targetProjectKey, (messages) => {
+          const copy = [...messages];
           copy[copy.length - 1] = {
             role: "assistant",
             content: assistantContent,
@@ -132,8 +196,8 @@ export function ChatPanel({
         assistantContent += `\n✗ Error: ${error.message}`;
         sendError = error;
       }
-      setMessages((prev) => {
-        const copy = [...prev];
+      updateProjectMessages(targetProjectKey, (messages) => {
+        const copy = [...messages];
         copy[copy.length - 1] = {
           role: "assistant",
           content: assistantContent,
@@ -141,15 +205,16 @@ export function ChatPanel({
         return copy;
       });
     } finally {
-      setStreaming(false);
-      abortControllerRef.current = null;
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setStreamingProjectKey(null);
+      }
     }
 
     if (sendError) {
       throw sendError;
     }
   };
-
 
   const handleSend = async ({
     text,
@@ -160,8 +225,10 @@ export function ChatPanel({
     agentKey: string;
     attachments: File[];
   }) => {
-    setMessages((prev) => [
-      ...prev,
+    const sendProjectKey = activeProjectKey;
+
+    updateProjectMessages(sendProjectKey, (messages) => [
+      ...messages,
       {
         role: "user",
         content: text,
@@ -191,15 +258,15 @@ export function ChatPanel({
 
       <ScrollArea className="flex-1 p-4">
         <div className="flex flex-col gap-4">
-          {messages.length === 0 && !activeProject && (
+          {activeMessages.length === 0 && !activeProject && (
             <div className="text-sm text-slate-400 text-center mt-8">
               Type a message to start a new research session.
               <br />
               Use <kbd className="px-1 py-0.5 bg-slate-100 rounded text-xs">@agent-name</kbd> to tag an agent.
             </div>
           )}
-          {messages.map((message, index) => (
-            <div key={index} className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""}`}>
+          {activeMessages.map((message, index) => (
+            <div key={`${activeProjectKey}-${index}`} className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""}`}>
               {message.role === "assistant" && <Bot className="w-5 h-5 mt-1 text-indigo-600 shrink-0" />}
               <div className="max-w-[80%]">
                 <div
