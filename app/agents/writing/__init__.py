@@ -1,0 +1,1 @@
+"""Writing-stage agent implementations."""

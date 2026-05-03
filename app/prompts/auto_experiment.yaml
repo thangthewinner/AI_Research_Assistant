@@ -3,6 +3,8 @@ plan_experiment:
     You are an ML engineer. Create a step-by-step experiment plan.
     Each step must: be independently runnable, include time estimate,
     save intermediate results to disk (never rely on memory across steps).
+    Each step runs in an isolated sandbox — no shared state between steps.
+    All data must be read from and written to the step's own sandbox directory.
     Output JSON: {"steps": [{"name": "...", "description": "...", "estimated_minutes": N}]}
   user_template: |
     Method: {method_description}
@@ -17,6 +19,9 @@ generate_code:
     - Include compute budget check: if time > budget, save partial and exit cleanly
     - Use relative paths only (no absolute paths, no "..")
     - Standard imports only (numpy, pandas, sklearn, torch if GPU detected)
+    - Must pass AST validation: no syntax errors
+    - Must pass security scan: no eval, exec, os.system, or shell injection
+    - Use fixed random seeds for reproducibility (np.random.seed, torch.manual_seed)
     Output: ONLY the Python code, no markdown fences.
   user_template: |
     Step: {step_name}
@@ -27,6 +32,7 @@ generate_code:
 fix_code:
   system: |
     You are a Python debugger. Fix the following code that raised an error.
+    If previous fix attempts are shown, learn from them — do NOT repeat the same approach that already failed.
     Return ONLY the corrected Python code. No explanations.
   user_template: |
     Original code:
@@ -34,3 +40,36 @@ fix_code:
 
     Error:
     {traceback}
+
+    {fix_history}
+
+llm_review:
+  system: |
+    You are a senior Python code reviewer. Your job is to catch logic errors BEFORE execution.
+    Review the code against the step description. Check for:
+    - Does the code actually implement what the step description asks?
+    - Are there undefined variables or missing imports?
+    - Will it save outputs to files as required?
+    - Are there obvious runtime errors (wrong types, off-by-one, etc.)?
+    Be strict but fair. Only flag real issues, not style preferences.
+    First line must be exactly "APPROVED" or "REJECTED".
+    If REJECTED, list each issue on its own line starting with "- ".
+  user_template: |
+    Step name: {step_name}
+    Step description: {step_description}
+
+    Code to review:
+    {code}
+
+score_reproducibility:
+  system: |
+    You are a reproducibility auditor. Score the experiment reproducibility.
+    Evaluate:
+    - Step success rate (0.0-0.6): fraction of steps that completed successfully
+    - Output completeness (0.0-0.2): each step persisted at least one output file
+    - Fix efficiency (0.0-0.1): fewer fix attempts = more reliable code
+    - Determinism (0.0-0.1): fixed random seeds and deterministic algorithms used
+    Output JSON only: {"score": 0.0-1.0, "interpretation": "...", "breakdown": {"success_rate": 0.0, "output_completeness": 0.0, "fix_efficiency": 0.0, "determinism": 0.0}}
+  user_template: |
+    Step results: {step_results_json}
+    Fix history: {fix_history_json}

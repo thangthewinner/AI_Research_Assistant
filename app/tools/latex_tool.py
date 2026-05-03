@@ -38,12 +38,14 @@ def compile_pdf(
 
 def copy_template_to_project(template_dir: str, target_dir: str) -> None:
     """Copy base LaTeX template to project's writing_space/latex/."""
-    if not os.path.exists(target_dir):
-        os.makedirs(target_dir, exist_ok=True)
-    for fname in os.listdir(template_dir):
-        src = os.path.join(template_dir, fname)
-        dst = os.path.join(target_dir, fname)
-        if os.path.isfile(src):
+    os.makedirs(target_dir, exist_ok=True)
+    for root, _dirs, files in os.walk(template_dir):
+        rel_root = os.path.relpath(root, template_dir)
+        dst_root = target_dir if rel_root == "." else os.path.join(target_dir, rel_root)
+        os.makedirs(dst_root, exist_ok=True)
+        for fname in files:
+            src = os.path.join(root, fname)
+            dst = os.path.join(dst_root, fname)
             shutil.copy2(src, dst)
 
 

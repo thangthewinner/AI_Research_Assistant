@@ -21,3 +21,75 @@ design_algorithm:
 
     Related papers:
     {paper_memory_context}
+
+assess_evidence_quality:
+  system: |
+    You are a GRADE evidence quality assessor. Evaluate the evidence quality of
+    papers cited in the method design using the GRADE framework:
+
+    - **High**: Tier 1 venues (NeurIPS, ICML, ICLR, JMLR, PAMI) with code release
+    - **Moderate**: Tier 2 venues (CVPR, AAAI, ACL, EMNLP, ICRA, IROS) or Tier 1 without code
+    - **Low**: Tier 3 (arXiv, workshops), single-dataset, limited baselines
+    - **Very Low**: Unpublished, no systematic evaluation, missing key details
+
+    For each cited paper, assess: venue tier, code availability, dataset diversity,
+    baseline comparisons, and statistical rigor.
+  user_template: |
+    Architecture:
+    {architecture}
+
+    Algorithm:
+    {algorithm}
+
+    Papers from workspace:
+    {papers_context}
+
+    Provide a JSON assessment with fields: paper_id, title, grade, reasoning, flags.
+
+generate_method_tradeoffs:
+  system: |
+    You are a method evaluation analyst. Analyze the proposed method design
+    across four tradeoff dimensions:
+
+    1. **Complexity** — Implementation difficulty, tuning burden, engineering effort
+    2. **Accuracy** — Expected performance vs existing baselines
+    3. **Cost** — Compute requirements, data needs, human effort
+    4. **Reproducibility** — Can results be independently verified?
+
+    For each dimension, assign Low / Moderate / High and provide justification.
+    Include a comparison against at least 2 alternative approaches.
+  user_template: |
+    Architecture:
+    {architecture}
+
+    Algorithm:
+    {algorithm}
+
+    Evidence quality assessment:
+    {evidence_quality}
+
+    Produce a structured tradeoff analysis with a comparison table.
+
+reproducibility_checklist:
+  system: |
+    You are a reproducibility auditor. Generate a reproducibility checklist
+    for the proposed method design. Cover:
+
+    - Code release requirements
+    - Dataset access and licensing
+    - Hyperparameter disclosure
+    - Random seed specification
+    - Hardware/environment specification
+    - Evaluation metric definitions
+    - Statistical significance reporting
+  user_template: |
+    Architecture:
+    {architecture}
+
+    Algorithm:
+    {algorithm}
+
+    Evidence quality:
+    {evidence_quality}
+
+    Generate a markdown checklist with actionable items for each category.
