@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPanel } from "./ChatPanel";
 
@@ -108,11 +108,11 @@ describe("ChatPanel", () => {
       signal: expect.any(AbortSignal),
     });
     expect(streamChatMock.mock.calls[0]).toHaveLength(1);
-    expect(onClearLogs).toHaveBeenCalledTimes(1);
+    expect(onClearLogs).toHaveBeenCalledWith("project-1");
     expect(onMessageSent).toHaveBeenCalledTimes(1);
   });
 
-  it("forwards structured runtime logs to the workspace panel", async () => {
+  it("forwards structured runtime logs to workspace panel", async () => {
     const onLog = vi.fn();
     streamChatMock.mockImplementation(async function* () {
       yield {
@@ -155,7 +155,7 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /send message/i }));
 
     await waitFor(() => {
-      expect(onLog).toHaveBeenCalledWith({
+      expect(onLog).toHaveBeenCalledWith("project-1", {
         type: "log",
         kind: "operate",
         title: "Loaded runtime context",
@@ -204,6 +204,157 @@ describe("ChatPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: /paper\.pdf/i }));
 
     expect(onOpenAttachment).toHaveBeenCalledWith("user_data/paper.pdf");
+  });
+
+  it("aborts active stream when activeProject changes", async () => {
+    let capturedSignal: AbortSignal | undefined;
+
+    streamChatMock.mockImplementation(async function* (params: { signal?: AbortSignal }) {
+      capturedSignal = params.signal;
+      await new Promise(() => {});
+    });
+
+    const { container, rerender } = render(
+      <ChatPanel
+        activeProject={"one"}
+        onSelectProject={vi.fn()}
+        onProjectCreated={vi.fn()}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    const editor = container.querySelector('[contenteditable="true"]');
+    if (!(editor instanceof HTMLDivElement)) {
+      throw new Error("Expected editable chat composer");
+    }
+
+    editor.textContent = "hello";
+    fireEvent.input(editor);
+    fireEvent.click(screen.getByRole("button", { name: /send message/i }));
+
+    await waitFor(() => {
+      expect(streamChatMock).toHaveBeenCalledTimes(1);
+    });
+
+    rerender(
+      <ChatPanel
+        activeProject={"two"}
+        onSelectProject={vi.fn()}
+        onProjectCreated={vi.fn()}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(capturedSignal?.aborted).toBe(true);
+    });
+  });
+
+  it("rebinds draft messages to created project after project event", async () => {
+    streamChatMock.mockImplementation(async function* () {
+      yield { eventType: "project", data: { uuid: "project-9" } };
+      yield { eventType: "result", data: { text: "done" } };
+    });
+
+    const onSelectProject = vi.fn();
+    const onProjectCreated = vi.fn();
+    const { container, rerender } = render(
+      <ChatPanel
+        activeProject={null}
+        onSelectProject={onSelectProject}
+        onProjectCreated={onProjectCreated}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    const editor = container.querySelector('[contenteditable="true"]');
+    if (!(editor instanceof HTMLDivElement)) {
+      throw new Error("Expected editable chat composer");
+    }
+
+    editor.textContent = "start";
+    fireEvent.input(editor);
+    fireEvent.click(screen.getByRole("button", { name: /send message/i }));
+
+    await waitFor(() => {
+      expect(onSelectProject).toHaveBeenCalledWith("project-9");
+    });
+
+    rerender(
+      <ChatPanel
+        activeProject={"project-9"}
+        onSelectProject={onSelectProject}
+        onProjectCreated={onProjectCreated}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByText("start")).toBeInTheDocument();
+    expect(await screen.findByText("done")).toBeInTheDocument();
+    expect(onProjectCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores stale history responses after project switch", async () => {
+    let resolveFirst: ((value: { messages: { role: string; content: string }[] }) => void) | undefined;
+    let resolveSecond: ((value: { messages: { role: string; content: string }[] }) => void) | undefined;
+
+    fetchProjectMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    const { rerender } = render(
+      <ChatPanel
+        activeProject={"one"}
+        onSelectProject={vi.fn()}
+        onProjectCreated={vi.fn()}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    rerender(
+      <ChatPanel
+        activeProject={"two"}
+        onSelectProject={vi.fn()}
+        onProjectCreated={vi.fn()}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    act(() => {
+      resolveSecond?.({ messages: [{ role: "assistant", content: "project two" }] });
+      resolveFirst?.({ messages: [{ role: "assistant", content: "project one" }] });
+    });
+
+    expect(await screen.findByText("project two")).toBeInTheDocument();
+    expect(screen.queryByText("project one")).not.toBeInTheDocument();
   });
 
   it("drops pending attachments when activeProject changes", async () => {
@@ -272,7 +423,7 @@ describe("ChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /send message/i }));
 
     await waitFor(() => {
-      expect(screen.getByText("notes.md")).toBeInTheDocument();
+      expect(screen.getAllByText("notes.md")).toHaveLength(2);
     });
   });
 });

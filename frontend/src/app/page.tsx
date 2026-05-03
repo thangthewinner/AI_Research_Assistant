@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { ResizableColumns } from "@/components/layout/ResizableColumns";
@@ -10,36 +10,51 @@ import { WorkspaceTreePanel } from "@/components/workspace/WorkspaceTreePanel";
 import type { PreviewableFile, ReaderFileTab, RuntimeLogEntry, WorkspaceNode } from "@/components/workspace/model";
 import { useWorkspaceState } from "@/components/workspace/useWorkspaceState";
 
+const DRAFT_PROJECT_KEY = "__draft__";
+
+function projectKey(projectId: string | null) {
+  return projectId ?? DRAFT_PROJECT_KEY;
+}
+
 export default function Home() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [projectRefresh, setProjectRefresh] = useState(0);
-  const [logs, setLogs] = useState<RuntimeLogEntry[]>([]);
-  const [files, setFiles] = useState<WorkspaceNode[]>([]);
-  const [previewFile, setPreviewFile] = useState<PreviewableFile | null>(null);
+  const [logsByProject, setLogsByProject] = useState<Record<string, RuntimeLogEntry[]>>({});
+  const [filesByProject, setFilesByProject] = useState<Record<string, WorkspaceNode[]>>({});
+  const [previewFilesByProject, setPreviewFilesByProject] = useState<Record<string, Record<string, PreviewableFile>>>({});
   const [sessionsCollapsed, setSessionsCollapsed] = useState(false);
   const [chatWidth, setChatWidth] = useState(1.2);
   const [readerWidth, setReaderWidth] = useState(1.1);
   const [workspaceWidth, setWorkspaceWidth] = useState(0.9);
   const { state, openFile, activateTab, closeTab, selectNode, reset } = useWorkspaceState();
+  const workspaceRequestIdRef = useRef(0);
+  const previewRequestIdRef = useRef(0);
 
+  const activeProjectKey = projectKey(activeProject);
   const activeFileTab = state.tabs.find(
     (tab): tab is ReaderFileTab => tab.id === state.activeTabId && tab.kind === "file"
   );
   const activePath = activeFileTab?.path ?? null;
+  const files = activeProject ? filesByProject[activeProject] ?? [] : [];
+  const logs = logsByProject[activeProjectKey] ?? [];
 
-  const appendLog = useCallback((entry: RuntimeLogEntry) => {
-    setLogs((prev) => [...prev, entry]);
+  const appendLog = useCallback((targetProjectKey: string, entry: RuntimeLogEntry) => {
+    setLogsByProject((prev) => ({
+      ...prev,
+      [targetProjectKey]: [...(prev[targetProjectKey] ?? []), entry],
+    }));
   }, []);
 
-  const clearLogs = useCallback(() => {
-    setLogs([]);
+  const clearLogs = useCallback((targetProjectKey: string) => {
+    setLogsByProject((prev) => ({
+      ...prev,
+      [targetProjectKey]: [],
+    }));
   }, []);
 
   const handleSelectProject = useCallback(
     (projectUuid: string | null) => {
       setActiveProject(projectUuid);
-      setFiles([]);
-      setPreviewFile(null);
       reset();
     },
     [reset]
@@ -50,9 +65,26 @@ export default function Home() {
       return;
     }
 
+    const requestId = ++workspaceRequestIdRef.current;
     loadWorkspaceFiles(activeProject)
-      .then(setFiles)
-      .catch(() => setFiles([]));
+      .then((nextFiles) => {
+        if (workspaceRequestIdRef.current !== requestId) {
+          return;
+        }
+        setFilesByProject((prev) => ({
+          ...prev,
+          [activeProject]: nextFiles,
+        }));
+      })
+      .catch(() => {
+        if (workspaceRequestIdRef.current !== requestId) {
+          return;
+        }
+        setFilesByProject((prev) => ({
+          ...prev,
+          [activeProject]: [],
+        }));
+      });
   }, [activeProject, projectRefresh]);
 
   useEffect(() => {
@@ -60,16 +92,37 @@ export default function Home() {
       return;
     }
 
+    const requestId = ++previewRequestIdRef.current;
     loadPreviewableFile(activeProject, activePath)
-      .then(setPreviewFile)
+      .then((previewFile) => {
+        if (previewRequestIdRef.current !== requestId) {
+          return;
+        }
+        setPreviewFilesByProject((prev) => ({
+          ...prev,
+          [activeProject]: {
+            ...(prev[activeProject] ?? {}),
+            [activePath]: previewFile,
+          },
+        }));
+      })
       .catch(() => {
-        setPreviewFile({
-          path: activePath,
-          name: fileNameFromPath(activePath),
-          previewKind: "unsupported",
-          content: "",
-          assetUrl: "",
-        });
+        if (previewRequestIdRef.current !== requestId) {
+          return;
+        }
+        setPreviewFilesByProject((prev) => ({
+          ...prev,
+          [activeProject]: {
+            ...(prev[activeProject] ?? {}),
+            [activePath]: {
+              path: activePath,
+              name: fileNameFromPath(activePath),
+              previewKind: "unsupported",
+              content: "",
+              assetUrl: "",
+            },
+          },
+        }));
       });
   }, [activeProject, activePath]);
 
@@ -78,8 +131,8 @@ export default function Home() {
       return null;
     }
 
-    return previewFile;
-  }, [activePath, activeProject, previewFile]);
+    return previewFilesByProject[activeProject]?.[activePath] ?? null;
+  }, [activePath, activeProject, previewFilesByProject]);
 
   const handleOpen = (path: string) => {
     const matched = files.find((file) => file.path === path);
@@ -152,7 +205,7 @@ export default function Home() {
 
         <section className="min-w-0 min-h-0 h-full p-4 flex flex-col">
           <WorkspaceTreePanel
-            files={activeProject ? files : []}
+            files={files}
             selectedPath={state.selectedPath}
             activePath={activePath}
             onSelect={selectNode}

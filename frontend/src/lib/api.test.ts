@@ -124,4 +124,153 @@ describe("streamChat", () => {
       },
     ]);
   });
+
+  it("parses multiline data frames as one JSON payload", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: vi
+            .fn()
+            .mockResolvedValueOnce({
+              done: false,
+              value: new TextEncoder().encode(
+                'event: result\n' +
+                  'data:{"text":"hello",\n' +
+                  'data:"meta":{"lines":["one","two"]}}\n\n'
+              ),
+            })
+            .mockResolvedValueOnce({ done: true, value: undefined }),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }),
+      },
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: ChatStreamEvent[] = [];
+    for await (const event of streamChat({
+      agentKey: "deep_survey",
+      message: "hello",
+      projectUuid: "project-1",
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toEqual([
+      { eventType: "result", data: { text: "hello", meta: { lines: ["one", "two"] } } },
+    ]);
+  });
+
+  it("parses frames split across read chunks", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: vi
+            .fn()
+            .mockResolvedValueOnce({
+              done: false,
+              value: new TextEncoder().encode('event: result\ndata:{"text":"hel'),
+            })
+            .mockResolvedValueOnce({
+              done: false,
+              value: new TextEncoder().encode('lo"}\n\n'),
+            })
+            .mockResolvedValueOnce({ done: true, value: undefined }),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }),
+      },
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: ChatStreamEvent[] = [];
+    for await (const event of streamChat({
+      agentKey: "deep_survey",
+      message: "hello",
+      projectUuid: "project-1",
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toEqual([{ eventType: "result", data: { text: "hello" } }]);
+  });
+
+  it("normalizes bare carriage returns in SSE streams", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: vi
+            .fn()
+            .mockResolvedValueOnce({
+              done: false,
+              value: new TextEncoder().encode('event: result\rdata:{"text":"ok"}\r\r'),
+            })
+            .mockResolvedValueOnce({ done: true, value: undefined }),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }),
+      },
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: ChatStreamEvent[] = [];
+    for await (const event of streamChat({
+      agentKey: "deep_survey",
+      message: "hello",
+      projectUuid: "project-1",
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toEqual([{ eventType: "result", data: { text: "ok" } }]);
+  });
+
+  it("ignores malformed frames without dropping later events", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: vi
+            .fn()
+            .mockResolvedValueOnce({
+              done: false,
+              value: new TextEncoder().encode(
+                'event: result\ndata:{bad json}\n\n' +
+                  'event: log\ndata:{"type":"log","kind":"operate","title":"ok","detail":"ok","text":"ok","timestamp":"2026-05-02T00:00:00Z"}\n\n'
+              ),
+            })
+            .mockResolvedValueOnce({ done: true, value: undefined }),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }),
+      },
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: ChatStreamEvent[] = [];
+    for await (const event of streamChat({
+      agentKey: "deep_survey",
+      message: "hello",
+      projectUuid: "project-1",
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toEqual([
+      {
+        eventType: "log",
+        data: {
+          type: "log",
+          kind: "operate",
+          title: "ok",
+          detail: "ok",
+          text: "ok",
+          timestamp: "2026-05-02T00:00:00Z",
+        },
+      },
+    ]);
+  });
 });

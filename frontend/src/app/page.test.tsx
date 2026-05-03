@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import Home from "./page";
 
@@ -6,10 +6,13 @@ const loadWorkspaceFilesMock = vi.fn().mockResolvedValue([]);
 const loadPreviewableFileMock = vi.fn();
 const openFileMock = vi.fn();
 const resizableColumnsPropsMock = vi.fn();
+const workspacePanelPropsMock = vi.fn();
+const workspaceTreePanelPropsMock = vi.fn();
 
 vi.mock("@/components/workspace/api", () => ({
   loadWorkspaceFiles: (...args: unknown[]) => loadWorkspaceFilesMock(...args),
   loadPreviewableFile: (...args: unknown[]) => loadPreviewableFileMock(...args),
+  fileNameFromPath: (path: string) => path.split("/").pop() ?? path,
 }));
 
 vi.mock("@/components/workspace/useWorkspaceState", () => ({
@@ -64,59 +67,86 @@ vi.mock("@/components/layout/ResizableColumns", () => ({
 }));
 
 vi.mock("@/components/chat/ChatPanel", () => ({
-      ChatPanel: ({
-        onSelectProject,
-        onOpenAttachment,
-        onMessageSent,
-        onLog,
-      }: {
-        onSelectProject: (uuid: string | null) => void;
-        onOpenAttachment: (path: string) => void;
-        onMessageSent: () => void;
-        onLog: (entry: {
-          type: "log";
-          kind: "operate";
-          title: string;
-          detail: string;
-          text: string;
-          timestamp: string;
-        }) => void;
-      }) => (
-        <div data-testid="chat-panel">
-          <button type="button" onClick={() => onSelectProject("project-1")}>
-            Select project
-          </button>
-          <button type="button" onClick={() => onOpenAttachment("user_data/paper.pdf")}>
-            Open attachment
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onLog({
-                type: "log",
-                kind: "operate",
-                title: "Loaded runtime context",
-                detail: "Workspace is ready.",
-                text: "Loaded runtime context — Workspace is ready.",
-                timestamp: "2026-05-01T00:00:00Z",
-              })
-            }
-          >
-            Append log
-          </button>
-          <button type="button" onClick={onMessageSent}>
-            Message sent
-          </button>
-        </div>
-      ),
+  ChatPanel: ({
+    onSelectProject,
+    onOpenAttachment,
+    onMessageSent,
+    onLog,
+  }: {
+    onSelectProject: (uuid: string | null) => void;
+    onOpenAttachment: (path: string) => void;
+    onMessageSent: () => void;
+    onLog: (
+      projectKey: string,
+      entry: {
+        type: "log";
+        kind: "operate";
+        title: string;
+        detail: string;
+        text: string;
+        timestamp: string;
+      }
+    ) => void;
+  }) => (
+    <div data-testid="chat-panel">
+      <button type="button" onClick={() => onSelectProject("project-1")}>
+        Select project 1
+      </button>
+      <button type="button" onClick={() => onSelectProject("project-2")}>
+        Select project 2
+      </button>
+      <button type="button" onClick={() => onOpenAttachment("user_data/paper.pdf")}>
+        Open attachment
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onLog("project-1", {
+            type: "log",
+            kind: "operate",
+            title: "Loaded runtime context",
+            detail: "Workspace is ready.",
+            text: "Loaded runtime context — Workspace is ready.",
+            timestamp: "2026-05-01T00:00:00Z",
+          })
+        }
+      >
+        Append project 1 log
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onLog("project-2", {
+            type: "log",
+            kind: "operate",
+            title: "Loaded runtime context",
+            detail: "Workspace is ready for second project.",
+            text: "Loaded runtime context — Workspace is ready for second project.",
+            timestamp: "2026-05-02T00:00:00Z",
+          })
+        }
+      >
+        Append project 2 log
+      </button>
+      <button type="button" onClick={onMessageSent}>
+        Message sent
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("@/components/workspace/WorkspacePanel", () => ({
-  WorkspacePanel: () => <div data-testid="reader-panel">ReaderPanel</div>,
+  WorkspacePanel: (props: unknown) => {
+    workspacePanelPropsMock(props);
+    return <div data-testid="reader-panel">ReaderPanel</div>;
+  },
 }));
 
 vi.mock("@/components/workspace/WorkspaceTreePanel", () => ({
-  WorkspaceTreePanel: () => <div data-testid="workspace-tree-panel">WorkspaceTreePanel</div>,
+  WorkspaceTreePanel: (props: unknown) => {
+    workspaceTreePanelPropsMock(props);
+    return <div data-testid="workspace-tree-panel">WorkspaceTreePanel</div>;
+  },
 }));
 
 describe("Home", () => {
@@ -130,7 +160,7 @@ describe("Home", () => {
     expect(screen.getByTestId("workspace-tree-panel")).toBeInTheDocument();
   });
 
-  it("toggles the Sessions rail collapse state", () => {
+  it("toggles Sessions rail collapse state", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
     render(<Home />);
 
@@ -145,7 +175,7 @@ describe("Home", () => {
     ]);
 
     render(<Home />);
-    fireEvent.click(screen.getByRole("button", { name: "Select project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
     await waitFor(() => {
       expect(loadWorkspaceFilesMock).toHaveBeenCalledWith("project-1");
@@ -162,10 +192,10 @@ describe("Home", () => {
     });
   });
 
-  it("refreshes workspace files after a successful send", async () => {
+  it("refreshes workspace files after successful send", async () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
     render(<Home />);
-    fireEvent.click(screen.getByRole("button", { name: "Select project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
     await waitFor(() => {
       expect(loadWorkspaceFilesMock).toHaveBeenCalledWith("project-1");
@@ -179,7 +209,7 @@ describe("Home", () => {
     });
   });
 
-  it("keeps the reader and workspace sections stretched to full height", () => {
+  it("keeps reader and workspace sections stretched to full height", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
     const { container } = render(<Home />);
 
@@ -188,7 +218,7 @@ describe("Home", () => {
     expect(sections[1]).toHaveClass("h-full");
   });
 
-  it("updates all three column widths when the resizable layout reports a drag", () => {
+  it("updates all three column widths when resizable layout reports drag", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
     render(<Home />);
 
@@ -209,6 +239,79 @@ describe("Home", () => {
         workspaceWidth: 0.7,
       })
     );
+  });
+
+  it("keeps logs per project instead of globally", async () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    render(<Home />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Append project 1 log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+
+    await waitFor(() => {
+      expect(workspacePanelPropsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          logs: [expect.objectContaining({ detail: "Workspace is ready." })],
+        })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Append project 2 log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 2" }));
+
+    await waitFor(() => {
+      expect(workspacePanelPropsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          logs: [expect.objectContaining({ detail: "Workspace is ready for second project." })],
+        })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+
+    await waitFor(() => {
+      expect(workspacePanelPropsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          logs: [expect.objectContaining({ detail: "Workspace is ready." })],
+        })
+      );
+    });
+  });
+
+  it("ignores stale workspace loads after project switch", async () => {
+    let resolveFirst!: (value: { name: string; path: string; size: number; ext: string; previewKind: string }[]) => void;
+    let resolveSecond!: (value: { name: string; path: string; size: number; ext: string; previewKind: string }[]) => void;
+
+    loadWorkspaceFilesMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    render(<Home />);
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 2" }));
+
+    act(() => {
+      resolveSecond([{ name: "b.md", path: "deliverables/b.md", size: 1, ext: ".md", previewKind: "text" }]);
+      resolveFirst([{ name: "a.md", path: "deliverables/a.md", size: 1, ext: ".md", previewKind: "text" }]);
+    });
+
+    await waitFor(() => {
+      expect(workspaceTreePanelPropsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          files: [expect.objectContaining({ path: "deliverables/b.md" })],
+        })
+      );
+    });
   });
 });
 
