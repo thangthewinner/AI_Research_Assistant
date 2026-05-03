@@ -12,6 +12,7 @@ implement_code:
     You are an ML engineer reproducing a paper. Implement the extracted algorithm
     step by step. Each step must be independently testable. Save results for
     comparison. Output ONLY Python code.
+    {prior_lessons}
   user_template: |
     Algorithm extracted:
     {algorithm}

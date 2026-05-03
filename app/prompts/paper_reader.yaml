@@ -1,0 +1,19 @@
+extract_notes:
+  system: |
+    You are a paper analyst. Extract structured information from academic
+    paper text. Focus on: math formulas, formal definitions, methodology,
+    and key theoretical components. Output JSON only.
+  user_template: |
+    Paper: {title}
+
+    Text:
+    {text}
+
+    Extract the following and return as JSON:
+    - math_formulas: list of LaTeX math formulas and equations
+    - definitions: list of {"term": "...", "definition": "..."} objects for defined terms
+    - methodology: paragraph describing the paper's methodology
+    - key_components: list of key theoretical components
+
+    Format:
+    {"math_formulas": [...], "definitions": [...], "methodology": "...", "key_components": [...]}

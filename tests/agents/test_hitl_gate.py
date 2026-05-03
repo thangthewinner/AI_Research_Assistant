@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from app.agents.hitl_gate import HITLGateManager
+from app.agents.runtime.hitl_gate import HITLGateManager
 
 
 def _create_agent_run(

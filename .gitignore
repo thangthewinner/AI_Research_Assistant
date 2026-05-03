@@ -25,6 +25,7 @@ workspaces/*/
 
 # Claude
 .claude/
+.worktrees/
 
 # Agents
 .agents/
@@ -37,12 +38,16 @@ docs/
 
 # Plans
 plans/
+.planning/
 
 # README
 README.md
 
 # Claude
 CLAUDE.md
+
+# AGENTS
+AGENTS.md
 
 # Ruff
 .ruff_cache/
@@ -52,3 +57,20 @@ CLAUDE.md
 
 # Mypy
 .mypy_cache/
+
+# Archive
+archive/
+
+.playwright-mcp/
+
+.opencode/
+
+.sisyphus/
+
+.worktrees/
+
+graphify-out/
+
+graphify-out-app/
+
+node_modules/

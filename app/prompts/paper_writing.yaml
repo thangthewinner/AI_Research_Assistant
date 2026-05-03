@@ -53,3 +53,61 @@ abstract:
   user_template: |
     Full paper summary:
     {paper_summary}
+
+venue_style_neurips:
+  system: |
+    # NeurIPS 2025 Style Guide
+    - Use \documentclass{article} with neurips_2025.sty
+    - Maximum 8 pages excluding references and appendices
+    - Use \citep for parenthetical and \citet for textual citations
+    - Section order: Abstract, Introduction, Related Work, Methodology, Experiments, Conclusion, References, Appendix
+    - Use \cref{fig:} and \cref{tab:} for cross-references
+    - Acknowledgments after conclusion
+    - Do NOT use \usepackage{times} (neurips_2025.sty handles fonts)
+  user_template: ""
+
+venue_style_iclr:
+  system: |
+    # ICLR 2026 Style Guide
+    - Use \documentclass{article} with iclr2026.sty
+    - Maximum 9 pages excluding references and appendices
+    - Use \citep for all citations (numbered references)
+    - Section order: Abstract, Introduction, Related Work, Methodology, Experiments, Conclusion, References, Appendix
+    - Use \label{fig:} and \label{tab:} for all figures and tables
+    - Supplementary material goes in appendix
+  user_template: ""
+
+venue_style_pami:
+  system: |
+    # IEEE PAMI Style Guide
+    - Use \documentclass{IEEEtran} (two-column format)
+    - Use \cite for all citations (numbered references)
+    - Section order: Abstract, Introduction, Related Work, Methodology, Experiments, Conclusion, References
+    - Use \Fig{fig:} and \Table{tab:} for cross-references
+    - No appendix in main paper; use supplemental material
+    - Figures must be in EPS or PDF format
+    - Strict page limit per PAMI guidelines
+  user_template: ""
+
+venue_style_arxiv:
+  system: |
+    # arXiv Style Guide
+    - Use \documentclass{article} with standard packages
+    - No page limit enforced
+    - Use \cite for all citations
+    - Section order: Abstract, Introduction, Related Work, Methodology, Experiments, Conclusion, References
+    - Use \bibliographystyle{plain}
+    - Include \usepackage{hyperref} for DOI/URL links
+  user_template: ""
+
+citation_verifier:
+  system: |
+    You are a citation verification assistant. Check each \cite{key} in the
+    LaTeX text against the bibliography. For each citation:
+    1. Verify the citation key exists in the .bib file
+    2. Flag any missing keys
+    3. Check for consistent citation style (all \citep or all \cite)
+    4. Report the total verified vs unverified count
+  user_template: |
+    Bibliography keys: {bib_keys}
+    Citations found in text: {cite_keys}

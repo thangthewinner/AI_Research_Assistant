@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import uvicorn
+from app.api.main import app
 
-def main():
-    """Launch AI Research Assistant."""
-    print("AI Research Assistant starting...")
-    print("Gradio UI will be available at http://localhost:7860")
+
+def main() -> None:
+    uvicorn.run(app, host="0.0.0.0", port=8000)
 
 
 if __name__ == "__main__":

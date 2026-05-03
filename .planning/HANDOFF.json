@@ -1,0 +1,104 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-05-02T10:36:38.045Z",
+  "phase": "review",
+  "phase_name": "stabilization_execution",
+  "phase_dir": null,
+  "plan": 1,
+  "task": 3,
+  "total_tasks": 4,
+  "status": "paused",
+  "completed_tasks": [
+    {
+      "id": 1,
+      "name": "Slice A — runtime artifact and .gitignore hygiene",
+      "status": "done",
+      "commit": "eb659ba"
+    },
+    {
+      "id": 2,
+      "name": "Slice B — registry architecture cleanup",
+      "status": "done",
+      "progress": "Replaced import-time side-effect registration with explicit builtin agent map in app/agents/runtime/registry.py. Removed package-load imports from app/agents/__init__.py and removed bottom-of-file registry.register(...) side effects from agent modules. Targeted agent tests passed."
+    },
+    {
+      "id": 3,
+      "name": "Slice C — backend test isolation and live-test split",
+      "status": "in_progress",
+      "progress": "Finished API workspace_root isolation for workspace and chat routers. Added isolated API fixture in tests/api/conftest.py. Fixed attachment path helper plumbing in app/api/routers/chat.py. Added runtime fallback in app/memory/vector_memory.py so memory and deep survey integration tests no longer fail when OpenAI embeddings are unavailable or quota-limited. Verified tests/api/test_workspace.py, tests/api/test_chat.py, tests/memory, and tests/agents/test_deep_survey_integration.py are green."
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 3,
+      "name": "Slice C — rerun full backend suite and decide any remaining deterministic vs integration gating",
+      "status": "in_progress"
+    },
+    {
+      "id": 4,
+      "name": "Slice D — frontend SSE and state-boundary hardening",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [
+    {
+      "description": "Conversation context at roughly 70% used. Natural pause taken before starting another broad verification/fix cycle.",
+      "type": "technical",
+      "workaround": "Resume with fresh context and start by rerunning full backend suite in worktree."
+    }
+  ],
+  "human_actions_pending": [],
+  "decisions": [
+    {
+      "decision": "Preserved dirty refactor baseline before isolated execution work.",
+      "rationale": "Original clean worktree was stale relative to uncommitted refactor; baseline commit eb659ba avoided misleading slice work.",
+      "phase": "review"
+    },
+    {
+      "decision": "Kept Slice A narrow: ignore/untrack runtime artifacts only.",
+      "rationale": "Avoided mixing repo hygiene with broader DB lifecycle refactor.",
+      "phase": "review"
+    },
+    {
+      "decision": "Solved Slice B with explicit builtin registration map in registry, not more side-effect imports.",
+      "rationale": "Package migration was mostly complete; real weakness was implicit import-order registration.",
+      "phase": "review"
+    },
+    {
+      "decision": "For Slice C, isolate tests by honoring configurable workspace_root instead of changing production path semantics.",
+      "rationale": "This keeps production semantics intact while making tests public-safe and deterministic.",
+      "phase": "review"
+    },
+    {
+      "decision": "Made VectorMemory fall back at embedding call time, not only constructor time.",
+      "rationale": "OpenAI client creation can succeed while later embeddings.create fails due to missing quota or unavailable API; runtime fallback keeps tests and local usage resilient.",
+      "phase": "review"
+    }
+  ],
+  "uncommitted_files": [
+    "main: workspaces/data.db",
+    "main: frontend/workspaces/",
+    "worktree .worktrees/slice-a-runtime-hygiene: .gitignore",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/__init__.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/analysis/data_analysis.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/design/method_design.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/ask_agent.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/code_mapper.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/deep_survey.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/idea_spark.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/discovery/paper_reader.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/execution/auto_experiment.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/execution/reproduce_paper.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/runtime/registry.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/agents/writing/paper_writing.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/api/routers/chat.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/api/routers/workspace.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: app/memory/vector_memory.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: tests/api/conftest.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: tests/api/test_chat.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: tests/api/test_workspace.py",
+    "worktree .worktrees/slice-a-runtime-hygiene: workspaces/data.db (staged deletion)"
+  ],
+  "next_action": "Resume in .worktrees/slice-a-runtime-hygiene. Rerun `uv run pytest tests -q` in worktree to measure full backend state after Slice C fixes, then classify any remaining failures into deterministic bugs versus explicit integration gating before touching Slice D.",
+  "context_notes": "Slice C core insight held: biggest issue was hidden coupling to repo-root workspace state and external embedding assumptions, not broad test flakiness. Workspace router/chat helper plumbing now fixed. Memory and deep survey integration failures traced to VectorMemory assuming OpenAI embeddings remain available after client init; runtime fallback removed that coupling. Best resume move is broad backend suite rerun from this stronger baseline, not more piecemeal speculation."
+}
