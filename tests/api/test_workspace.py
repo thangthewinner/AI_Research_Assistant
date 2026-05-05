@@ -116,13 +116,13 @@ def test_read_file_returns_notebook_preview_content(client: TestClient) -> None:
     project_root = Path("workspaces") / pid
     target = project_root / "notebook" / "eda.ipynb"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text('{"cells": [{"cell_type": "markdown", "source": ["# EDA Notebook\\n"]}]}', encoding="utf-8")
+    target.write_text('{"cells": [{"cell_type": "code", "source": ["print(123)\\n"]}]}', encoding="utf-8")
 
     response = client.get(f"/api/projects/{pid}/files/notebook/eda.ipynb")
     assert response.status_code == 200
     assert response.json()["name"] == "eda.ipynb"
     assert response.json()["preview_kind"] == "notebook"
-    assert "# EDA Notebook" in response.json()["content"]
+    assert 'print(123)' in response.json()["content"]
 
 
 def test_read_file_encodes_asset_url(client: TestClient) -> None:

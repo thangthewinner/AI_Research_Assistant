@@ -1780,8 +1780,24 @@ async def _write_report(state: AgentState) -> AgentState:
         recommended_next_cuts,
     )
     notebook_payload["cells"].extend(_build_generated_figures_notebook_cells(cv.get("schema", {}), figures))
-    notebook_content = json.dumps(notebook_payload, indent=2, ensure_ascii=False)
     script_content = _build_section_script(section_outputs)
+    notebook_payload["cells"].append(
+        {
+            "cell_type": "markdown",
+            "metadata": {},
+            "source": ["## Companion Script\n", "Executable export of the generated analysis sections.\n"],
+        }
+    )
+    notebook_payload["cells"].append(
+        {
+            "cell_type": "code",
+            "execution_count": None,
+            "metadata": {},
+            "outputs": [],
+            "source": script_content.splitlines(keepends=True),
+        }
+    )
+    notebook_content = json.dumps(notebook_payload, indent=2, ensure_ascii=False)
 
     lines = [f"# EDA Report\n\n**Dataset:** {cv.get('dataset_rel', '')}\n"]
     lines.append(f"**Analysis mode:** {str(cv.get('analysis_intent', 'deep_eda')).replace('_', ' ')}  \n")
@@ -1847,12 +1863,12 @@ async def _write_report(state: AgentState) -> AgentState:
                 lines.append(f"*{caption}*\n")
 
     await write_file(pid, "notebook/eda.ipynb", notebook_content, ws_root)
-    await write_file(pid, "notebook/eda_sections.py", script_content, ws_root)
+    await write_file(pid, "notebook/eda.py", script_content, ws_root)
     await write_file(pid, "deliverables/eda_report.md", "\n".join(lines), ws_root)
 
     artifacts = [
         ArtifactRecord(type="notebook", path="notebook/eda.ipynb", status="ready"),
-        ArtifactRecord(type="script", path="notebook/eda_sections.py", status="ready"),
+        ArtifactRecord(type="script", path="notebook/eda.py", status="ready"),
         ArtifactRecord(type="report", path="deliverables/eda_report.md", status="ready"),
         ArtifactRecord(type="data", path="deliverables/stats.json", status="ready"),
     ]
@@ -1932,7 +1948,7 @@ async def run(state: AgentState) -> AgentState:
                 "run_id": cv.get("agent_run_uuid", ""),
                 "artifacts": [
                     {"type": "notebook", "path": "notebook/eda.ipynb", "status": "ready"},
-                    {"type": "script", "path": "notebook/eda_sections.py", "status": "ready"},
+                    {"type": "script", "path": "notebook/eda.py", "status": "ready"},
                     {"type": "report", "path": "deliverables/eda_report.md", "status": "ready"},
                     {"type": "data", "path": "deliverables/stats.json", "status": "ready"},
                 ],

@@ -12,22 +12,16 @@ import { MessageAttachments } from "./MessageAttachments";
 
 interface ChatPanelProps {
   activeProject: string | null;
+  sessionId?: string;
   onSelectProject: (uuid: string) => void;
-  onProjectCreated: () => void;
+  onProjectCreated: (projectId: string, sessionId: string) => void;
   onLog: (projectKey: string, entry: RuntimeLogEntry) => void;
   onClearLogs: (projectKey: string) => void;
   onOpenAttachment: (path: string) => void;
-  onMessageSent: (sessionId: string) => void;
+  onMessageSent: () => void;
 }
 
 const DRAFT_PROJECT_KEY = "__draft__";
-
-function createSessionId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
 
 function projectKey(projectId: string | null) {
   return projectId ?? DRAFT_PROJECT_KEY;
@@ -51,6 +45,7 @@ function moveProjectMessages(
 
 export function ChatPanel({
   activeProject,
+  sessionId,
   onSelectProject,
   onProjectCreated,
   onLog,
@@ -65,10 +60,10 @@ export function ChatPanel({
     files: [],
   });
   const abortControllerRef = useRef<AbortController | null>(null);
+  const suppressAbortProjectKeyRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyRequestIdRef = useRef(0);
   const currentProjectRef = useRef<string | null>(activeProject);
-  const sessionIdRef = useRef(createSessionId());
 
   const activeProjectKey = projectKey(activeProject);
   const activeMessages = useMemo(() => messageStateByProject[activeProjectKey] ?? [], [messageStateByProject, activeProjectKey]);
@@ -86,6 +81,10 @@ export function ChatPanel({
   }, [activeProject]);
 
   useEffect(() => {
+    if (suppressAbortProjectKeyRef.current === activeProjectKey) {
+      suppressAbortProjectKeyRef.current = null;
+      return;
+    }
     abortControllerRef.current?.abort();
   }, [activeProjectKey]);
 
@@ -162,7 +161,7 @@ export function ChatPanel({
         agentKey: sendAgent,
         message: msg,
         projectUuid: currentProjectRef.current,
-        sessionId: sessionIdRef.current,
+        sessionId,
         attachments,
         signal: controller.signal,
       })) {
@@ -171,10 +170,11 @@ export function ChatPanel({
           const nextProjectKey = projectKey(newProjectId);
           targetProjectKey = nextProjectKey;
           currentProjectRef.current = newProjectId;
+          suppressAbortProjectKeyRef.current = nextProjectKey;
           setMessageStateByProject((prev) => moveProjectMessages(prev, sendProjectKey, nextProjectKey));
           setStreamingProjectKey(nextProjectKey);
           onSelectProject(newProjectId);
-          onProjectCreated();
+          onProjectCreated(newProjectId, sessionId ?? newProjectId);
           continue;
         }
 
@@ -251,8 +251,7 @@ export function ChatPanel({
 
     await doSend(text, agentKey, attachments);
     setPendingAttachmentsState({ projectId: activeProject, files: [] });
-    onMessageSent(sessionIdRef.current);
-    sessionIdRef.current = createSessionId();
+    onMessageSent();
   };
 
   const handleOpenAttachment = (attachment: ChatAttachment) => {

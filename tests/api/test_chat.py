@@ -179,6 +179,60 @@ def test_chat_stream_routes_attachment_only_xlsx_request_to_data_analysis(mock_r
 
 
 @patch("app.api.routers.chat.run_agent")
+def test_chat_stream_explicit_data_analysis_pdf_only_returns_clear_result(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps(
+            {
+                "type": "result",
+                "text": "PDF input cannot be analyzed by data_analysis directly.",
+                "status": "unsupported",
+                "agent": "data_analysis",
+            }
+        )
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "PDF Routed Attachments", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "data_analysis",
+            "message": "analyze this pdf",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("paper.pdf", io.BytesIO(b"%PDF-1.4\nmock"), "application/pdf")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert "PDF input cannot be analyzed by data_analysis directly." in response.text
+    assert mock_run_agent.call_args.args == (
+        "data_analysis",
+        "analyze this pdf",
+        project_uuid,
+        "./workspaces",
+    )
+
+    db = get_db()
+    assistant_row = db.execute(
+        "SELECT content, agent_name FROM messages WHERE project_uuid=? AND role='assistant' ORDER BY rowid DESC LIMIT 1",
+        (project_uuid,),
+    ).fetchone()
+    db.close()
+
+    assert assistant_row is not None
+    assert assistant_row["content"] == "PDF input cannot be analyzed by data_analysis directly."
+    assert assistant_row["agent_name"] == "data_analysis"
+
+
+@patch("app.api.routers.chat.run_agent")
 def test_chat_stream_routes_followup_to_data_analysis_from_historical_csv_context(mock_run_agent, client: TestClient) -> None:
     async def initial_generator():
         yield json.dumps({"type": "result", "text": "initial result"})

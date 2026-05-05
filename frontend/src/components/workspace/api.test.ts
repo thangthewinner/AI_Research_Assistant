@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { API_ORIGIN } from "@/lib/api";
+import { API_ORIGIN, fetchProjectRuntimeEvents } from "@/lib/api";
 import { mapWorkspaceFile, toPreviewKind, toPreviewableFile } from "./api";
 
 describe("toPreviewKind", () => {
@@ -88,5 +88,24 @@ describe("toPreviewableFile", () => {
     expect(file.assetUrl).toBe(
       `${API_ORIGIN}/api/projects/project-1/files/deliverables/my%20file%20%231%3F.pdf/content`
     );
+  });
+});
+
+describe("runtime event API", () => {
+  it("passes session_id when fetching project runtime events", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ events: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchProjectRuntimeEvents("project-1", "sess-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_ORIGIN}/api/projects/project-1/runtime-events?session_id=sess-1`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    vi.unstubAllGlobals();
   });
 });

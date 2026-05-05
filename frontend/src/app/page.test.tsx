@@ -73,11 +73,13 @@ vi.mock("@/components/layout/ResizableColumns", () => ({
 
 vi.mock("@/components/chat/ChatPanel", () => ({
   ChatPanel: ({
+    sessionId,
     onSelectProject,
     onOpenAttachment,
     onMessageSent,
     onLog,
   }: {
+    sessionId?: string;
     onSelectProject: (uuid: string | null) => void;
     onOpenAttachment: (path: string) => void;
     onMessageSent: () => void;
@@ -141,10 +143,11 @@ vi.mock("@/components/chat/ChatPanel", () => ({
       </button>
       <button
         type="button"
-        onClick={() => onMessageSent("sess_project_1")}
+        onClick={() => onMessageSent()}
       >
         Message sent
       </button>
+      <div data-testid="chat-session-id">{sessionId ?? "no-session"}</div>
     </div>
   ),
 }));
@@ -346,7 +349,7 @@ describe("Home", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
     await waitFor(() => {
-      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", expect.any(String));
     });
 
     await waitFor(() => {
@@ -411,7 +414,7 @@ describe("Home", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
     await waitFor(() => {
-      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", expect.any(String));
     });
 
     await waitFor(() => {
@@ -460,7 +463,7 @@ describe("Home", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
     await waitFor(() => {
-      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", expect.any(String));
     });
 
     await waitFor(() => {
@@ -483,7 +486,7 @@ describe("Home", () => {
     });
   });
 
-  it("hydrates runtime logs for latest chat session after send", async () => {
+  it("hydrates runtime logs for the active project session after send", async () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
     fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     render(<Home />);
@@ -491,13 +494,18 @@ describe("Home", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
     await waitFor(() => {
-      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", expect.any(String));
     });
+
+    const sessionId = screen.getByTestId("chat-session-id").textContent;
+    if (!sessionId || sessionId === "no-session") {
+      throw new Error("Expected active chat session id");
+    }
 
     fireEvent.click(screen.getByRole("button", { name: "Message sent" }));
 
     await waitFor(() => {
-      expect(fetchProjectRuntimeEventsMock).toHaveBeenLastCalledWith("project-1", "sess_project_1");
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenLastCalledWith("project-1", sessionId);
     });
   });
 

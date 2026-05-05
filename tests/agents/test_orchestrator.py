@@ -309,7 +309,7 @@ async def test_run_agent_exhausted_fail(test_db, project_uuid, clean_registry):
 
 
 @pytest.mark.asyncio
-async def test_run_agent_persists_runtime_run_and_events(test_db, project_uuid, clean_registry):
+async def test_run_agent_persists_runtime_run_and_events(test_db, project_uuid, clean_registry, monkeypatch):
     async def agent_fn(state):
         return {
             **state,
@@ -321,14 +321,30 @@ async def test_run_agent_persists_runtime_run_and_events(test_db, project_uuid, 
             },
         }
 
+    mirrored_records: list[dict] = []
+
+    def capture_mirror(*, payload, context, event_type, status, sink=None):
+        record = {
+            **payload,
+            "project_uuid": context["project_uuid"],
+            "session_id": context["session_id"],
+            "run_id": context["run_id"],
+            "trace_id": context["trace_id"],
+            "event_type": event_type,
+            "status": status,
+        }
+        mirrored_records.append(record)
+        return record
+
+    monkeypatch.setattr("app.agents.runtime.orchestrator.mirror_runtime_event_to_terminal", capture_mirror)
     registry.register("data_analysis", agent_fn)
 
     chunks = []
     async for c in run_agent(
-        "data_analysis",
+        "@data-analysis",
         "persist-input",
         project_uuid,
-        extra_context={"session_id": "sess_runtime"},
+        extra_context={"session_id": "sess_123"},
     ):
         chunks.append(c)
 
@@ -338,14 +354,31 @@ async def test_run_agent_persists_runtime_run_and_events(test_db, project_uuid, 
 
     assert log_events
     assert result_events
+    assert mirrored_records
     assert all(event.get("project_uuid") == project_uuid for event in log_events)
-    assert all(event.get("session_id") == "sess_runtime" for event in log_events)
+    assert all(event.get("session_id") == "sess_123" for event in log_events)
     assert all(event.get("run_id") for event in log_events)
     assert all(event.get("trace_id") for event in log_events)
     assert result_events[-1].get("project_uuid") == project_uuid
-    assert result_events[-1].get("session_id") == "sess_runtime"
+    assert result_events[-1].get("session_id") == "sess_123"
     assert result_events[-1].get("run_id")
     assert result_events[-1].get("trace_id")
+    assert all(record["session_id"] == "sess_123" for record in mirrored_records)
+    assert all(record["run_id"] for record in mirrored_records)
+    assert all(record["trace_id"] for record in mirrored_records)
+    assert all(record["project_uuid"] == project_uuid for record in mirrored_records)
+    assert all(record["event_type"] for record in mirrored_records)
+    log_mirrors = [record for record in mirrored_records if record.get("type") == "log"]
+    assert log_mirrors
+    representative_log = next(
+        record for record in log_mirrors
+        if record.get("agent") == "data_analysis" and record.get("step") == "start"
+    )
+    assert representative_log["agent"] == "data_analysis"
+    assert representative_log["step"] == "start"
+    assert representative_log.get("kind")
+    assert representative_log.get("title")
+    assert representative_log.get("detail")
 
     with test_db.connect() as conn:
         run_row = conn.execute(
@@ -355,20 +388,35 @@ async def test_run_agent_persists_runtime_run_and_events(test_db, project_uuid, 
             {"project_uuid": project_uuid},
         ).fetchone()
         assert run_row is not None
-        assert run_row._mapping["session_id"] == "sess_runtime"
+        assert run_row._mapping["session_id"] == "sess_123"
         assert run_row._mapping["requested_agent"] == "data_analysis"
         assert run_row._mapping["agent_name"] == "data_analysis"
         assert run_row._mapping["status"] == "success"
         assert run_row._mapping["completed_at"] is not None
 
+        agent_run_row = conn.execute(
+            text(
+                "SELECT agent_name, status FROM agent_runs WHERE input_payload = :input_payload"
+            ),
+            {"input_payload": "persist-input"},
+        ).fetchone()
+        assert agent_run_row is not None
+        assert agent_run_row._mapping["agent_name"] == "data_analysis"
+        assert agent_run_row._mapping["status"] == "completed"
+
         event_rows = conn.execute(
             text(
-                "SELECT event_type, status, metadata FROM runtime_events WHERE project_uuid = :project_uuid ORDER BY id ASC"
+                "SELECT event_type, status, agent_name, metadata FROM runtime_events WHERE project_uuid = :project_uuid ORDER BY id ASC"
             ),
             {"project_uuid": project_uuid},
         ).fetchall()
         assert len(event_rows) >= 4
         assert event_rows[0]._mapping["event_type"] == "runtime.start"
+        assert event_rows[0]._mapping["agent_name"] == "data_analysis"
+        first_metadata = json.loads(event_rows[0]._mapping["metadata"])
+        assert first_metadata["session_id"] == "sess_123"
+        assert first_metadata["trace_id"]
+        assert first_metadata["run_id"]
 
 
 @pytest.mark.asyncio
@@ -465,6 +513,91 @@ async def test_run_agent_respects_precomputed_explicit_agent_with_tabular_follow
         assert run_row._mapping["agent_name"] == "deep_survey"
         assert run_row._mapping["status"] == "success"
         assert run_row._mapping["completed_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_run_agent_data_analysis_regression_workflow_emits_intent_metadata_and_artifacts(test_db, project_uuid, clean_registry):
+    async def agent_fn(state):
+        assert state["context_variables"]["analysis_intent"] == "regression"
+        return {
+            **state,
+            "context_variables": {
+                **state["context_variables"],
+                "artifact_manifest": {
+                    "run_id": "run_regression_1",
+                    "artifacts": [
+                        {"type": "notebook", "path": "notebook/regression.ipynb", "status": "ready"},
+                        {"type": "report", "path": "deliverables/regression_summary.md", "status": "ready"},
+                        {"type": "data", "path": "deliverables/regression_metrics.json", "status": "ready"},
+                    ],
+                    "warnings": [],
+                    "stale": False,
+                },
+            },
+            "result": {
+                "status": "success",
+                "output": {
+                    "summary": "Regression workflow completed with coefficient and fit diagnostics.",
+                    "artifact_manifest": {
+                        "run_id": "run_regression_1",
+                        "artifacts": [
+                            {"type": "notebook", "path": "notebook/regression.ipynb", "status": "ready"},
+                            {"type": "report", "path": "deliverables/regression_summary.md", "status": "ready"},
+                            {"type": "data", "path": "deliverables/regression_metrics.json", "status": "ready"},
+                        ],
+                        "warnings": [],
+                        "stale": False,
+                    },
+                },
+                "files": [
+                    "notebook/regression.ipynb",
+                    "deliverables/regression_summary.md",
+                    "deliverables/regression_metrics.json",
+                ],
+                "error": None,
+            },
+        }
+
+    registry.register("data_analysis", agent_fn)
+
+    chunks = []
+    async for c in run_agent(
+        "data_analysis",
+        "run linear regression on this dataset and summarize the fit",
+        project_uuid,
+        extra_context={
+            "chat_attachments": [{"name": "ratings.csv", "path": "user_data/ratings.csv", "preview_kind": "text", "size": 24}],
+        },
+    ):
+        chunks.append(c)
+
+    events = _parse_chunks(chunks)
+    parse_event = next(
+        event for event in events
+        if event.get("type") == "log" and event.get("step") == "parse_intent"
+    )
+    result_event = next(event for event in events if event.get("type") == "result")
+
+    assert parse_event["metadata"]["analysis_intent"] == "regression"
+    assert "analysis intent" in parse_event["detail"].lower()
+    assert result_event["text"] == (
+        "Regression workflow completed with coefficient and fit diagnostics.\n\nArtifacts:\n"
+        "- notebook/regression.ipynb\n"
+        "- deliverables/regression_summary.md\n"
+        "- deliverables/regression_metrics.json"
+    )
+
+    with test_db.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT status, result_type, output_files FROM agent_runs WHERE input_payload = :input_payload"
+            ),
+            {"input_payload": "run linear regression on this dataset and summarize the fit"},
+        ).fetchone()
+        assert row is not None
+        assert row._mapping["status"] == "completed"
+        assert row._mapping["result_type"] == "success"
+        assert "deliverables/regression_summary.md" in row._mapping["output_files"]
 
 
 @pytest.mark.asyncio
