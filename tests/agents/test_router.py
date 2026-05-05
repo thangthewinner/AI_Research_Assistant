@@ -6,7 +6,41 @@ from app.agents.discovery.ask_agent import run as run_ask_agent
 from app.agents.runtime.router import auto_route, is_agent_route, is_auto_route, route_request
 
 
-def test_route_request_returns_explicit_agent_when_agent_key_is_present() -> None:
+def test_route_request_routes_followup_data_question_to_data_analysis() -> None:
+    result = route_request(
+        message="phân tích sâu hơn mối quan hệ giữa các biến",
+        agent_name="",
+        attachments=[],
+        chat_history=[
+            {
+                "role": "user",
+                "content": "EDA data tôi vừa gửi lên",
+                "attachments": [{"name": "ratings.csv", "path": "user_data/ratings.csv"}],
+            }
+        ],
+    )
+
+    assert is_agent_route(result)
+    assert result["agent_name"] == "data_analysis"
+
+
+def test_route_request_does_not_route_unrelated_followup_from_prior_csv_context() -> None:
+    result = route_request(
+        message="What is overfitting?",
+        agent_name="",
+        attachments=[],
+        chat_history=[
+            {
+                "role": "user",
+                "content": "EDA data tôi vừa gửi lên",
+                "attachments": [{"name": "ratings.csv", "path": "user_data/ratings.csv"}],
+            }
+        ],
+    )
+
+    assert is_auto_route(result)
+
+
     result = route_request(
         message="Please use deep survey",
         agent_name="deep_survey",
@@ -39,11 +73,44 @@ def test_route_request_returns_agent_route_for_research_workflow_request() -> No
     assert result["agent_name"] == "deep_survey"
 
 
-def test_route_request_prefers_data_analysis_for_dataset_analysis_requests() -> None:
+def test_route_request_routes_attachment_only_xlsx_request_to_data_analysis() -> None:
     result = route_request(
-        message="Analyze this CSV and summarize the main trends",
+        message="",
         agent_name="",
-        attachments=[{"name": "results.csv", "path": "user_data/results.csv"}],
+        attachments=[{"name": "results.xlsx", "path": "user_data/results.xlsx"}],
+    )
+
+    assert is_agent_route(result)
+    assert result["agent_name"] == "data_analysis"
+
+
+def test_route_request_keeps_explicit_agent_over_tabular_context() -> None:
+    result = route_request(
+        message="phân tích dataset này",
+        agent_name="deep_survey",
+        attachments=[
+            {"name": "users.csv", "path": "user_data/users.csv"},
+            {"name": "ratings.csv", "path": "user_data/ratings.csv"},
+        ],
+        chat_history=[],
+    )
+
+    assert is_agent_route(result)
+    assert result["agent_name"] == "deep_survey"
+
+
+def test_route_request_routes_regression_followup_from_prior_csv_context() -> None:
+    result = route_request(
+        message="chạy linear regression cho data này",
+        agent_name="",
+        attachments=[],
+        chat_history=[
+            {
+                "role": "user",
+                "content": "EDA data tôi vừa gửi lên",
+                "attachments": [{"name": "ratings.csv", "path": "user_data/ratings.csv"}],
+            }
+        ],
     )
 
     assert is_agent_route(result)

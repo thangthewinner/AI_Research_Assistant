@@ -34,3 +34,16 @@ async def test_syntax_error_in_code(tmp_path):
     async for line in uv_run("def f(:", str(tmp_path)):
         output.append(line)
     assert len(output) > 0
+
+
+@pytest.mark.asyncio
+async def test_imports_subprocess_but_blocks_execution(tmp_path):
+    output = []
+    async for line in uv_run(
+        'import subprocess\nsubprocess.run(["echo", "hi"])',
+        str(tmp_path),
+    ):
+        output.append(line)
+
+    joined = "".join(output)
+    assert "PermissionError: Subprocess execution denied (sandbox)" in joined

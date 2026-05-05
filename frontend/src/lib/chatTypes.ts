@@ -15,6 +15,7 @@ export interface ChatStreamRequest {
   agentKey: string;
   message: string;
   projectUuid: string | null;
+  sessionId?: string;
   attachments?: File[];
   signal?: AbortSignal;
 }

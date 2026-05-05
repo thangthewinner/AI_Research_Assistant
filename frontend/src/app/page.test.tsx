@@ -4,6 +4,7 @@ import Home from "./page";
 
 const loadWorkspaceFilesMock = vi.fn().mockResolvedValue([]);
 const loadPreviewableFileMock = vi.fn();
+const fetchProjectRuntimeEventsMock = vi.fn().mockResolvedValue({ events: [] });
 const openFileMock = vi.fn();
 const resizableColumnsPropsMock = vi.fn();
 const workspacePanelPropsMock = vi.fn();
@@ -13,6 +14,10 @@ vi.mock("@/components/workspace/api", () => ({
   loadWorkspaceFiles: (...args: unknown[]) => loadWorkspaceFilesMock(...args),
   loadPreviewableFile: (...args: unknown[]) => loadPreviewableFileMock(...args),
   fileNameFromPath: (path: string) => path.split("/").pop() ?? path,
+}));
+
+vi.mock("@/lib/api", () => ({
+  fetchProjectRuntimeEvents: (...args: unknown[]) => fetchProjectRuntimeEventsMock(...args),
 }));
 
 vi.mock("@/components/workspace/useWorkspaceState", () => ({
@@ -85,6 +90,7 @@ vi.mock("@/components/chat/ChatPanel", () => ({
         detail: string;
         text: string;
         timestamp: string;
+        agent?: string;
       }
     ) => void;
   }) => (
@@ -108,6 +114,11 @@ vi.mock("@/components/chat/ChatPanel", () => ({
             detail: "Workspace is ready.",
             text: "Loaded runtime context — Workspace is ready.",
             timestamp: "2026-05-01T00:00:00Z",
+            project_uuid: "project-1",
+            session_id: "sess_live_project_1",
+            run_id: "run_live_project_1",
+            trace_id: "trace_live_project_1",
+            agent: "data_analysis",
           })
         }
       >
@@ -128,7 +139,10 @@ vi.mock("@/components/chat/ChatPanel", () => ({
       >
         Append project 2 log
       </button>
-      <button type="button" onClick={onMessageSent}>
+      <button
+        type="button"
+        onClick={() => onMessageSent("sess_project_1")}
+      >
         Message sent
       </button>
     </div>
@@ -152,6 +166,7 @@ vi.mock("@/components/workspace/WorkspaceTreePanel", () => ({
 describe("Home", () => {
   it("renders sessions, chat, reader, and workspace tree regions", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     render(<Home />);
 
     expect(screen.getByTestId("left-sidebar")).toBeInTheDocument();
@@ -162,6 +177,7 @@ describe("Home", () => {
 
   it("toggles Sessions rail collapse state", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     render(<Home />);
 
     expect(screen.getByText("Sessions expanded")).toBeInTheDocument();
@@ -173,6 +189,7 @@ describe("Home", () => {
     loadWorkspaceFilesMock.mockResolvedValue([
       { name: "paper.pdf", path: "user_data/paper.pdf", size: 1234, ext: ".pdf", previewKind: "pdf" },
     ]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
 
     render(<Home />);
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
@@ -194,6 +211,7 @@ describe("Home", () => {
 
   it("refreshes workspace files after successful send", async () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     render(<Home />);
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
 
@@ -211,6 +229,7 @@ describe("Home", () => {
 
   it("keeps reader and workspace sections stretched to full height", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     const { container } = render(<Home />);
 
     const sections = container.querySelectorAll("section");
@@ -220,6 +239,7 @@ describe("Home", () => {
 
   it("updates all three column widths when resizable layout reports drag", () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     render(<Home />);
 
     expect(resizableColumnsPropsMock).toHaveBeenLastCalledWith(
@@ -243,6 +263,7 @@ describe("Home", () => {
 
   it("keeps logs per project instead of globally", async () => {
     loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
     render(<Home />);
 
     fireEvent.click(screen.getByRole("button", { name: "Append project 1 log" }));
@@ -278,6 +299,208 @@ describe("Home", () => {
     });
   });
 
+  it("hydrates persisted runtime logs after project selection without wiping appended live logs", async () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({
+      events: [
+        {
+          project_uuid: "project-1",
+          session_id: "sess_1",
+          run_id: "run_1",
+          trace_id: "trace_1",
+          timestamp: "2026-05-03T10:00:00Z",
+          event_type: "runtime.parse_intent",
+          agent_name: "data_analysis",
+          status: "running",
+          metadata: {
+            type: "log",
+            kind: "analyze",
+            title: "Parsed request intent",
+            detail: "The system identified the request type and selected the execution path.",
+            text: "Parsed request intent — The system identified the request type and selected the execution path.",
+            step: "parse_intent",
+            step_number: 1,
+            total_steps: 4,
+          },
+        },
+        {
+          project_uuid: "project-1",
+          session_id: "sess_1",
+          run_id: "run_1",
+          trace_id: "trace_1",
+          timestamp: "2026-05-03T10:01:00Z",
+          event_type: "runtime.result",
+          agent_name: "data_analysis",
+          status: "success",
+          metadata: {
+            type: "result",
+            text: "ignored result event",
+          },
+        },
+      ],
+    });
+
+    render(<Home />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Append project 1 log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+
+    await waitFor(() => {
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+    });
+
+    await waitFor(() => {
+      expect(workspacePanelPropsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          logs: [
+            expect.objectContaining({ detail: "Workspace is ready." }),
+            expect.objectContaining({
+              detail: "The system identified the request type and selected the execution path.",
+              project_uuid: "project-1",
+              session_id: "sess_1",
+              run_id: "run_1",
+              trace_id: "trace_1",
+              step: "parse_intent",
+              step_number: 1,
+              total_steps: 4,
+            }),
+          ],
+        })
+      );
+    });
+
+    const latestCall = workspacePanelPropsMock.mock.calls.at(-1)?.[0] as {
+      logs: Array<{ detail: string; session_id?: string; run_id?: string; trace_id?: string; project_uuid?: string }>;
+    };
+    expect(latestCall.logs).toHaveLength(2);
+    expect(latestCall.logs[1]).toMatchObject({
+      project_uuid: "project-1",
+      session_id: "sess_1",
+      run_id: "run_1",
+      trace_id: "trace_1",
+    });
+  });
+
+  it("deduplicates hydrated logs that match live streamed logs", async () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({
+      events: [
+        {
+          project_uuid: "project-1",
+          session_id: "sess_live_project_1",
+          run_id: "run_live_project_1",
+          trace_id: "trace_live_project_1",
+          timestamp: "2026-05-01T00:00:00Z",
+          event_type: "runtime.load_context",
+          agent_name: "data_analysis",
+          status: "running",
+          metadata: {
+            type: "log",
+            kind: "operate",
+            title: "Loaded runtime context",
+            detail: "Workspace is ready.",
+            text: "Loaded runtime context — Workspace is ready.",
+          },
+        },
+      ],
+    });
+
+    render(<Home />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Append project 1 log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+
+    await waitFor(() => {
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+    });
+
+    await waitFor(() => {
+      const latestCall = workspacePanelPropsMock.mock.calls.at(-1)?.[0] as {
+        logs: Array<{ detail: string; session_id?: string; run_id?: string; trace_id?: string; project_uuid?: string }>;
+      };
+      expect(latestCall.logs).toEqual([
+        expect.objectContaining({
+          detail: "Workspace is ready.",
+          project_uuid: "project-1",
+          session_id: "sess_live_project_1",
+          run_id: "run_live_project_1",
+          trace_id: "trace_live_project_1",
+        }),
+      ]);
+    });
+  });
+
+  it("keeps distinct logs when payload text matches but runtime identities differ", async () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({
+      events: [
+        {
+          project_uuid: "project-1",
+          session_id: "sess_persisted_project_1",
+          run_id: "run_persisted_project_1",
+          trace_id: "trace_persisted_project_1",
+          timestamp: "2026-05-01T00:00:00Z",
+          event_type: "runtime.load_context",
+          agent_name: "data_analysis",
+          status: "running",
+          metadata: {
+            type: "log",
+            kind: "operate",
+            title: "Loaded runtime context",
+            detail: "Workspace is ready.",
+            text: "Loaded runtime context — Workspace is ready.",
+          },
+        },
+      ],
+    });
+
+    render(<Home />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Append project 1 log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+
+    await waitFor(() => {
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+    });
+
+    await waitFor(() => {
+      const latestCall = workspacePanelPropsMock.mock.calls.at(-1)?.[0] as {
+        logs: Array<{ detail: string; session_id?: string; run_id?: string; trace_id?: string; project_uuid?: string }>;
+      };
+      expect(latestCall.logs).toHaveLength(2);
+      expect(latestCall.logs[0]).toMatchObject({
+        project_uuid: "project-1",
+        session_id: "sess_live_project_1",
+        run_id: "run_live_project_1",
+        trace_id: "trace_live_project_1",
+      });
+      expect(latestCall.logs[1]).toMatchObject({
+        project_uuid: "project-1",
+        session_id: "sess_persisted_project_1",
+        run_id: "run_persisted_project_1",
+        trace_id: "trace_persisted_project_1",
+      });
+    });
+  });
+
+  it("hydrates runtime logs for latest chat session after send", async () => {
+    loadWorkspaceFilesMock.mockResolvedValue([]);
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
+    render(<Home />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
+
+    await waitFor(() => {
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenCalledWith("project-1", undefined);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Message sent" }));
+
+    await waitFor(() => {
+      expect(fetchProjectRuntimeEventsMock).toHaveBeenLastCalledWith("project-1", "sess_project_1");
+    });
+  });
+
   it("ignores stale workspace loads after project switch", async () => {
     let resolveFirst!: (value: { name: string; path: string; size: number; ext: string; previewKind: string }[]) => void;
     let resolveSecond!: (value: { name: string; path: string; size: number; ext: string; previewKind: string }[]) => void;
@@ -295,6 +518,7 @@ describe("Home", () => {
             resolveSecond = resolve;
           })
       );
+    fetchProjectRuntimeEventsMock.mockResolvedValue({ events: [] });
 
     render(<Home />);
     fireEvent.click(screen.getByRole("button", { name: "Select project 1" }));
