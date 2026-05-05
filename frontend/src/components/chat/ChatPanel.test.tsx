@@ -69,6 +69,7 @@ describe("ChatPanel", () => {
     const { container } = render(
       <ChatPanel
         activeProject={"project-1"}
+        sessionId={"sess-test"}
         onSelectProject={vi.fn()}
         onProjectCreated={vi.fn()}
         onLog={vi.fn()}
@@ -104,14 +105,13 @@ describe("ChatPanel", () => {
       agentKey: "",
       message: "hello world",
       projectUuid: "project-1",
-      sessionId: expect.any(String),
+      sessionId: "sess-test",
       attachments: [file],
       signal: expect.any(AbortSignal),
     });
     expect(streamChatMock.mock.calls[0]).toHaveLength(1);
     expect(onClearLogs).toHaveBeenCalledWith("project-1");
     expect(onMessageSent).toHaveBeenCalledTimes(1);
-    expect(onMessageSent).toHaveBeenCalledWith(expect.any(String));
   });
 
   it("forwards structured runtime logs to workspace panel", async () => {
@@ -266,10 +266,13 @@ describe("ChatPanel", () => {
     });
   });
 
-  it("rebinds draft messages to created project after project event", async () => {
-    streamChatMock.mockImplementation(async function* () {
+  it("does not abort the in-flight stream when a draft session is rebound to the created project", async () => {
+    let capturedSignal: AbortSignal | undefined;
+
+    streamChatMock.mockImplementation(async function* (params: { signal?: AbortSignal }) {
+      capturedSignal = params.signal;
       yield { eventType: "project", data: { uuid: "project-9" } };
-      yield { eventType: "result", data: { text: "done" } };
+      await new Promise(() => {});
     });
 
     const onSelectProject = vi.fn();
@@ -277,6 +280,7 @@ describe("ChatPanel", () => {
     const { container, rerender } = render(
       <ChatPanel
         activeProject={null}
+        sessionId={"sess-draft"}
         onSelectProject={onSelectProject}
         onProjectCreated={onProjectCreated}
         onLog={vi.fn()}
@@ -302,6 +306,57 @@ describe("ChatPanel", () => {
     rerender(
       <ChatPanel
         activeProject={"project-9"}
+        sessionId={"sess-draft"}
+        onSelectProject={onSelectProject}
+        onProjectCreated={onProjectCreated}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    expect(capturedSignal?.aborted).toBe(false);
+  });
+
+  it("rebinds draft messages to created project after project event", async () => {
+    streamChatMock.mockImplementation(async function* () {
+      yield { eventType: "project", data: { uuid: "project-9" } };
+      yield { eventType: "result", data: { text: "done" } };
+    });
+
+    const onSelectProject = vi.fn();
+    const onProjectCreated = vi.fn();
+    const { container, rerender } = render(
+      <ChatPanel
+        activeProject={null}
+        sessionId={"sess-draft"}
+        onSelectProject={onSelectProject}
+        onProjectCreated={onProjectCreated}
+        onLog={vi.fn()}
+        onClearLogs={vi.fn()}
+        onOpenAttachment={vi.fn()}
+        onMessageSent={vi.fn()}
+      />
+    );
+
+    const editor = container.querySelector('[contenteditable="true"]');
+    if (!(editor instanceof HTMLDivElement)) {
+      throw new Error("Expected editable chat composer");
+    }
+
+    editor.textContent = "start";
+    fireEvent.input(editor);
+    fireEvent.click(screen.getByRole("button", { name: /send message/i }));
+
+    await waitFor(() => {
+      expect(onSelectProject).toHaveBeenCalledWith("project-9");
+    });
+
+    rerender(
+      <ChatPanel
+        activeProject={"project-9"}
+        sessionId={"sess-draft"}
         onSelectProject={onSelectProject}
         onProjectCreated={onProjectCreated}
         onLog={vi.fn()}
@@ -314,7 +369,9 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("start")).toBeInTheDocument();
     expect(await screen.findByText("done")).toBeInTheDocument();
     expect(onProjectCreated).toHaveBeenCalledTimes(1);
+    expect(onProjectCreated).toHaveBeenCalledWith("project-9", "sess-draft");
   });
+
 
   it("ignores stale history responses after project switch", async () => {
     let resolveFirst: ((value: { messages: { role: string; content: string }[] }) => void) | undefined;

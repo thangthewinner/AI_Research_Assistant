@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 const projects = [
-  ["project-1", "Session 1", "", "active"],
-  ["project-2", "Session 2", "", "active"],
+  ["project-1", "Session 1", "", "running"],
+  ["project-2", "Session 2", "", "ready"],
 ];
 
 const projectHistory = {
@@ -67,7 +67,10 @@ const projectRuntimeEvents = {
 };
 
 test("persists hydrated runtime logs across refresh and project switch", async ({ page }) => {
+  let projectRequestCount = 0;
+
   await page.route("**/api/projects", async (route) => {
+    projectRequestCount += 1;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -75,8 +78,8 @@ test("persists hydrated runtime logs across refresh and project switch", async (
     });
   });
 
-  await page.route("**/api/projects/*/runtime-events", async (route) => {
-    const projectId = route.request().url().split("/api/projects/")[1]?.split("/")[0] ?? "";
+  await page.route("**/api/projects/*/runtime-events**", async (route) => {
+    const projectId = new URL(route.request().url()).pathname.split("/api/projects/")[1]?.split("/")[0] ?? "";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -85,7 +88,7 @@ test("persists hydrated runtime logs across refresh and project switch", async (
   });
 
   await page.route("**/api/projects/*/files", async (route) => {
-    const projectId = route.request().url().split("/api/projects/")[1]?.split("/")[0] ?? "";
+    const projectId = new URL(route.request().url()).pathname.split("/api/projects/")[1]?.split("/")[0] ?? "";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -94,12 +97,12 @@ test("persists hydrated runtime logs across refresh and project switch", async (
   });
 
   await page.route("**/api/projects/*", async (route) => {
-    const url = route.request().url();
-    if (url.endsWith("/files") || url.endsWith("/runtime-events")) {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/files") || url.pathname.endsWith("/runtime-events")) {
       await route.fallback();
       return;
     }
-    const projectId = url.split("/api/projects/")[1] ?? "";
+    const projectId = url.pathname.split("/api/projects/")[1] ?? "";
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -110,6 +113,7 @@ test("persists hydrated runtime logs across refresh and project switch", async (
   await page.goto("/");
 
   await page.getByText("Session 1").click();
+  await page.getByRole("button", { name: "Log" }).click();
   await expect(page.getByText("Parsed request intent")).toBeVisible();
   await expect(page.getByText("The system identified the request type and selected the execution path.")).toBeVisible();
   await expect(page.getByText("@data_analysis")).toBeVisible();
@@ -122,8 +126,12 @@ test("persists hydrated runtime logs across refresh and project switch", async (
 
   await page.reload();
 
+  await expect.poll(() => projectRequestCount).toBeGreaterThanOrEqual(2);
+
   await page.getByText("Session 1").click();
+  await page.getByRole("button", { name: "Log" }).click();
   await expect(page.getByText("Parsed request intent")).toBeVisible();
   await expect(page.getByText("The system identified the request type and selected the execution path.")).toBeVisible();
   await expect(page.getByText("@data_analysis")).toBeVisible();
+  await expect(page.getByText("Step 1/4")).toBeVisible();
 });

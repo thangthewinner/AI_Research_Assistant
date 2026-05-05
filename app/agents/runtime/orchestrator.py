@@ -23,6 +23,8 @@ from app.core.runtime_events import (
 from app.core.runtime_history import create_run_record, persist_run_event, update_run_record
 from app.core.runtime_tracing import (
     build_runtime_trace_context,
+    build_trace_event,
+    emit_trace_event,
     mirror_runtime_event_to_terminal,
 )
 from app.core.workspace import create_workspace
@@ -214,7 +216,7 @@ async def run_agent(
     db = get_db()
     db.execute(
         "INSERT INTO agent_runs (uuid, project_uuid, agent_name, status, input_payload) VALUES (?,?,?,?,?)",
-        (run_uuid, project_uuid, agent_name, "running", task_input),
+        (run_uuid, project_uuid, requested_agent, "running", task_input),
     )
     db.execute("UPDATE projects SET status='running' WHERE uuid=?", (project_uuid,))
     db.commit()
@@ -234,6 +236,7 @@ async def run_agent(
         run_id=run_uuid,
         trace_id=trace_id,
     )
+    runtime_agent_name = requested_agent
 
     state: AgentState = {
         "project_uuid": project_uuid,
@@ -260,6 +263,9 @@ async def run_agent(
     def _persist_runtime_payload(payload: dict, *, event_type: str, status: str) -> None:
         metadata = {
             **payload.get("metadata", {}),
+            "session_id": session_id,
+            "trace_id": trace_id,
+            "run_id": run_uuid,
             "type": payload.get("type"),
             "kind": payload.get("kind"),
             "title": payload.get("title"),
@@ -269,6 +275,7 @@ async def run_agent(
             "step_number": payload.get("step_number"),
             "total_steps": payload.get("total_steps"),
         }
+        agent_for_event = payload.get("agent") or state.get("agent_name") or runtime_agent_name
         persist_run_event(
             build_runtime_event_record(
                 project_uuid=project_uuid,
@@ -277,8 +284,18 @@ async def run_agent(
                 session_id=session_id,
                 run_id=run_uuid,
                 event_type=event_type,
-                agent_name=payload.get("agent") or state.get("agent_name") or requested_agent,
+                agent_name=agent_for_event,
                 status=status,
+                metadata=metadata,
+            )
+        )
+        emit_trace_event(
+            build_trace_event(
+                trace_id=trace_id,
+                session_id=session_id,
+                run_id=run_uuid,
+                agent_name=agent_for_event,
+                event_type=event_type,
                 metadata=metadata,
             )
         )
@@ -320,12 +337,12 @@ async def run_agent(
         _persist_runtime_payload(payload, event_type="runtime.result", status=status)
         return dump_runtime_event(payload)
 
-    log_event(project_uuid, agent_name=agent_name, step="start", event_type="agent_start", status="running", workspace_root=workspace_root)
+    log_event(project_uuid, agent_name=runtime_agent_name, step="start", event_type="agent_start", status="running", workspace_root=workspace_root)
     yield _emit_runtime_log(
         kind="operate",
         title="Starting agent run",
-        detail=f"Preparing @{agent_name or 'auto'} for execution.",
-        agent=agent_name or "auto",
+        detail=f"Preparing @{runtime_agent_name} for execution.",
+        agent=runtime_agent_name,
         step="start",
         step_number=0,
         status="running",
@@ -339,6 +356,7 @@ async def run_agent(
     })
     try:
         state = parse_intent(state)
+        runtime_agent_name = state["agent_name"] or requested_agent
         routing = state["context_variables"].get("routing")
         if routing is None:
             routing = route_request(
@@ -349,6 +367,7 @@ async def run_agent(
             )
         if is_agent_route(routing):
             state = {**state, "agent_name": routing["agent_name"]}
+            runtime_agent_name = routing["agent_name"]
         analysis_intent = classify_analysis_intent(
             state["task_input"],
             state["context_variables"].get("chat_attachments", []),

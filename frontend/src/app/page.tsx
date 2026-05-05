@@ -13,6 +13,13 @@ import { fetchProjectRuntimeEvents } from "@/lib/api";
 
 const DRAFT_PROJECT_KEY = "__draft__";
 
+function createSessionId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function projectKey(projectId: string | null) {
   return projectId ?? DRAFT_PROJECT_KEY;
 }
@@ -109,7 +116,9 @@ function mergeRuntimeLogs(existing: RuntimeLogEntry[], incoming: RuntimeLogEntry
 
 export default function Home() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [sessionIdsByProject, setSessionIdsByProject] = useState<Record<string, string>>({
+    [DRAFT_PROJECT_KEY]: createSessionId(),
+  });
   const [projectRefresh, setProjectRefresh] = useState(0);
   const [logsByProject, setLogsByProject] = useState<Record<string, RuntimeLogEntry[]>>({});
   const [filesByProject, setFilesByProject] = useState<Record<string, WorkspaceNode[]>>({});
@@ -124,6 +133,7 @@ export default function Home() {
   const runtimeEventsRequestIdRef = useRef(0);
 
   const activeProjectKey = projectKey(activeProject);
+  const activeSessionId = sessionIdsByProject[activeProjectKey];
   const activeFileTab = state.tabs.find(
     (tab): tab is ReaderFileTab => tab.id === state.activeTabId && tab.kind === "file"
   );
@@ -147,11 +157,21 @@ export default function Home() {
 
   const handleSelectProject = useCallback(
     (projectUuid: string | null) => {
+      const nextProjectKey = projectKey(projectUuid);
+      const nextSessionId = sessionIdsByProject[nextProjectKey] ?? createSessionId();
+      setSessionIdsByProject((prev) => {
+        if (prev[nextProjectKey]) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [nextProjectKey]: nextSessionId,
+        };
+      });
       setActiveProject(projectUuid);
-      setActiveSessionId(null);
       reset();
     },
-    [reset]
+    [reset, sessionIdsByProject]
   );
 
   useEffect(() => {
@@ -182,12 +202,12 @@ export default function Home() {
   }, [activeProject, projectRefresh]);
 
   useEffect(() => {
-    if (!activeProject) {
+    if (!activeProject || !activeSessionId) {
       return;
     }
 
     const requestId = ++runtimeEventsRequestIdRef.current;
-    fetchProjectRuntimeEvents(activeProject, activeSessionId ?? undefined)
+    fetchProjectRuntimeEvents(activeProject, activeSessionId)
       .then(({ events }) => {
         if (runtimeEventsRequestIdRef.current !== requestId) {
           return;
@@ -199,7 +219,7 @@ export default function Home() {
 
         setLogsByProject((prev) => ({
           ...prev,
-          [activeProject]: mergeRuntimeLogs(prev[activeProject] ?? [], hydratedLogs),
+          [activeProjectKey]: mergeRuntimeLogs(prev[activeProjectKey] ?? [], hydratedLogs),
         }));
       })
       .catch(() => {
@@ -207,7 +227,7 @@ export default function Home() {
           return;
         }
       });
-  }, [activeProject, activeSessionId]);
+  }, [activeProject, activeProjectKey, activeSessionId]);
 
   useEffect(() => {
     if (!activeProject || !activePath) {
@@ -268,8 +288,15 @@ export default function Home() {
     });
   };
 
-  const handleMessageSent = useCallback((sessionId: string) => {
-    setActiveSessionId(sessionId);
+  const handleProjectCreated = useCallback((projectUuid: string, sessionId: string) => {
+    setSessionIdsByProject((prev) => ({
+      ...prev,
+      [projectUuid]: sessionId,
+    }));
+    setProjectRefresh((prev) => prev + 1);
+  }, []);
+
+  const handleMessageSent = useCallback(() => {
     setProjectRefresh((prev) => prev + 1);
   }, []);
 
@@ -306,8 +333,9 @@ export default function Home() {
         <main className="min-w-0 min-h-0 border-r border-slate-200 bg-white">
           <ChatPanel
             activeProject={activeProject}
+            sessionId={activeSessionId}
             onSelectProject={handleSelectProject}
-            onProjectCreated={() => setProjectRefresh((prev) => prev + 1)}
+            onProjectCreated={handleProjectCreated}
             onLog={appendLog}
             onClearLogs={clearLogs}
             onOpenAttachment={handleOpen}
