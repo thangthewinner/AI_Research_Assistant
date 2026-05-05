@@ -73,6 +73,7 @@ describe("streamChat", () => {
     expect(body.get("agent_key")).toBe("@deep-survey");
     expect(body.get("message")).toBe("summarize this");
     expect(body.get("project_uuid")).toBe("project-1");
+    expect(body.get("session_id")).toBeNull();
     expect(body.getAll("attachments")).toHaveLength(1);
   });
 

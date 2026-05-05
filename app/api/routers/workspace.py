@@ -3,9 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
+from app.core.runtime_history import list_project_run_events, list_session_run_events
 from app.core.workspace import preview_kind_for_path, resolve_safe_path
 from app.tools.filesystem_tool import list_workspace_files
 
@@ -69,6 +70,13 @@ def read_file(project_uuid: str, file_path: str) -> dict:
         "content": content,
         "asset_url": f"/api/projects/{project_uuid}/files/{quote(file_path, safe='/')}/content",
     }
+
+
+@router.get("/projects/{project_uuid}/runtime-events")
+def get_project_runtime_events(project_uuid: str, session_id: str | None = Query(default=None)) -> dict:
+    if session_id:
+        return {"events": list_session_run_events(project_uuid, session_id)}
+    return {"events": list_project_run_events(project_uuid)}
 
 
 @router.post("/projects/{project_uuid}/files/upload")

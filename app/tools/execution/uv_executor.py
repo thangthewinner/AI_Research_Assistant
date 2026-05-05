@@ -8,11 +8,17 @@ OUTPUT_CAP = 50_000
 SANDBOX_PREAMBLE = """\
 import builtins as _builtins
 import os as _os
+import subprocess as _subprocess
 
 _original_open = _builtins.open
 _original_import = _builtins.__import__
 
 _ALLOWED_PREFIXES = {workspace_prefixes!r}
+
+
+def _deny_subprocess(*args, **kwargs):
+    raise PermissionError("Subprocess execution denied (sandbox)")
+
 
 def _sandboxed_open(file, mode="r", *args, **kwargs):
     if isinstance(file, str):
@@ -22,12 +28,22 @@ def _sandboxed_open(file, mode="r", *args, **kwargs):
                 raise PermissionError(f"Write access denied: {{file}} (sandbox)")
     return _original_open(file, mode, *args, **kwargs)
 
+
 def _sandboxed_import(name, *args, **kwargs):
     _BLOCKED = {blocked_modules!r}
     _root = name.split(".")[0]
     if _root in _BLOCKED:
         raise ImportError(f"Import denied: {{name}} (sandbox)")
     return _original_import(name, *args, **kwargs)
+
+
+_subprocess.Popen = _deny_subprocess
+_subprocess.run = _deny_subprocess
+_subprocess.call = _deny_subprocess
+_subprocess.check_call = _deny_subprocess
+_subprocess.check_output = _deny_subprocess
+_subprocess.getoutput = _deny_subprocess
+_subprocess.getstatusoutput = _deny_subprocess
 
 _builtins.open = _sandboxed_open
 _builtins.__import__ = _sandboxed_import
@@ -38,9 +54,9 @@ def _build_sandbox_preamble(workspace_path: str) -> str:
     ws = os.path.realpath(workspace_path)
     prefixes = [ws]
     blocked = [
-        "subprocess", "socket", "http", "urllib", "requests",
+        "socket", "http", "requests",
         "ftplib", "smtplib", "telnetlib", "xmlrpc",
-        "multiprocessing", "ctypes", "signal", "resource",
+        "multiprocessing", "signal", "resource",
     ]
     return SANDBOX_PREAMBLE.format(
         workspace_prefixes=prefixes,

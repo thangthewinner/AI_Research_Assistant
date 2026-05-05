@@ -44,12 +44,50 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     step_outputs        TEXT DEFAULT '{}',
     last_completed_step TEXT,
     output_files        TEXT DEFAULT '[]',
-    result_type         TEXT CHECK (result_type IN ('success','partial','failed')),
+    result_type         TEXT CHECK (result_type IN ('success','partial','failed','unsupported')),
     error_message       TEXT,
     started_at          TEXT DEFAULT (datetime('now')),
     finished_at         TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_runs_project ON agent_runs(project_uuid, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS runtime_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_uuid TEXT NOT NULL REFERENCES projects(uuid) ON DELETE CASCADE,
+    session_id TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_sessions_project ON runtime_sessions(project_uuid, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS runtime_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_uuid TEXT NOT NULL REFERENCES projects(uuid) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL UNIQUE,
+    trace_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    requested_agent TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_runs_project ON runtime_runs(project_uuid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_runtime_runs_session ON runtime_runs(session_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS runtime_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_uuid TEXT NOT NULL REFERENCES projects(uuid) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    trace_id TEXT NOT NULL,
+    timestamp TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_events_project ON runtime_events(project_uuid, timestamp ASC);
+CREATE INDEX IF NOT EXISTS idx_runtime_events_run ON runtime_events(run_id, timestamp ASC);
 
 CREATE TABLE IF NOT EXISTS file_index (
     uuid         TEXT PRIMARY KEY,
