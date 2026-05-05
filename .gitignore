@@ -14,8 +14,19 @@ build/
 .idea/
 
 # Project runtime
-workspaces/*/
+workspaces/*
 !workspaces/.gitkeep
+workspaces/*.db
+workspaces/*.db-shm
+workspaces/*.db-wal
+
+# Test artifacts
+test-results/
+frontend/test-results/
+playwright-report/
+frontend/playwright-report/
+coverage/
+frontend/coverage/
 
 # OS
 .DS_Store
@@ -34,14 +45,19 @@ workspaces/*/
 .gemini/
 
 # Docs
+# Internal planning/spec docs are not part of the public repository surface.
 docs/
+
+# Public repository entry points
+!README.md
+!LICENSE
+!SECURITY.md
+!CONTRIBUTING.md
+!Makefile
 
 # Plans
 plans/
 .planning/
-
-# README
-README.md
 
 # Claude
 CLAUDE.md
