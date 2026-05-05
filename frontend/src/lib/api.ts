@@ -1,6 +1,6 @@
 import type { RuntimeLogEntry } from "@/components/workspace/model";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 const API_TIMEOUT = 30000;
 
 export const API_ORIGIN = API_BASE;
@@ -27,6 +27,7 @@ export interface ChatStreamParams {
   agentKey: string;
   message: string;
   projectUuid: string | null;
+  sessionId?: string;
   attachments?: File[];
   signal?: AbortSignal;
 }
@@ -161,6 +162,27 @@ export async function updateSettings(settings: Record<string, unknown>) {
   return res.json();
 }
 
+export interface RuntimeEventRecord {
+  project_uuid: string;
+  session_id: string;
+  run_id: string;
+  trace_id: string;
+  timestamp: string;
+  event_type: string;
+  agent_name: string;
+  status: string;
+  metadata: Record<string, unknown>;
+}
+
+export async function fetchProjectRuntimeEvents(
+  uuid: string,
+  sessionId?: string
+): Promise<{ events: RuntimeEventRecord[] }> {
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+  const res = await apiFetch(`/api/projects/${uuid}/runtime-events${query}`);
+  return res.json();
+}
+
 function parseSseFrame(frame: string): ChatStreamEvent | null {
   let eventType = "message";
   const dataLines: string[] = [];
@@ -198,6 +220,7 @@ export async function* streamChat({
   agentKey,
   message,
   projectUuid,
+  sessionId,
   attachments = [],
   signal,
 }: ChatStreamParams) {
@@ -206,6 +229,9 @@ export async function* streamChat({
   body.append("message", message);
   if (projectUuid) {
     body.append("project_uuid", projectUuid);
+  }
+  if (sessionId) {
+    body.append("session_id", sessionId);
   }
   for (const attachment of attachments) {
     body.append("attachments", attachment);

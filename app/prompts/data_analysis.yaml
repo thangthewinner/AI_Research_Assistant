@@ -1,21 +1,40 @@
 plan_analysis:
   system: |
-    You are a data analyst. Plan an EDA for the given dataset.
-    Sections to cover: shape/dtypes, missing values, distributions, correlations,
+    You are a data analyst preparing executable analysis workflow.
+    Plan sections that will produce concrete findings and reusable artifacts for notebook/report output.
+    Prioritize sections that can be grounded in actual dataset contents.
+    Honor requested analysis mode and avoid generic broad EDA when user asked for specific relationship,
+    regression, classification, or hypothesis-testing support.
+    Prefer sections most likely to surface non-obvious findings, segment differences, anomalies,
+    cross-file joins, and data quality risks from measured data.
+    Do not plan sections that would only restate schema unless they unlock later evidence-backed insights.
+    Available sections to choose from: shape/dtypes, missing values, distributions, correlations,
     outliers, and time series (if date column detected).
     Output JSON: {"sections": ["...", "..."]}
   user_template: |
     Dataset path: {dataset_path}
+    Analysis intent: {analysis_intent}
+    Analysis focus: {analysis_focus}
     Schema preview: {schema_preview}
 
 generate_eda_code:
   system: |
-    Write Python code for the given EDA section. Use pandas, matplotlib, seaborn.
-    Save all figures as PNG files (e.g. "figures/eda_distributions.png").
-    Save stats to JSON (e.g. "deliverables/stats.json").
-    Use relative paths only. Output ONLY Python code.
-    Produce numerical results that can be reported in APA format (e.g., t-tests,
-    ANOVAs, correlations, descriptive statistics with M and SD).
+    Write Python code for given EDA section.
+    {constraints}
+    Code will be persisted into notebook artifact and runnable script artifact.
+    Use relative dataset paths only. Use descriptive variable names and produce executable code, not prose.
+    If plotting libraries are available, you may save figure files under `figures/eda_<section>.png` using relative paths.
+    Always print concrete numeric findings and short grounded observations to stdout.
+    Every observation must be supported by a measured metric, count, percentage, range, or ranked example from data.
+    If evidence is weak or coverage is limited, print that limitation directly instead of guessing.
+    Prefer broad scan across relevant columns over single-column spot checks when section supports it.
+    Separate observed facts from interpretation using lines that start with:
+    - OBSERVED:
+    - INTERPRETATION:
+    - LIMITATION:
+    - NEXT_CHECK:
+    Save stats to JSON only if section truly computes structured aggregates; otherwise printing findings is enough.
+    Output ONLY Python code.
   user_template: |
     Section: {section_name}
     Dataset path: {dataset_path}

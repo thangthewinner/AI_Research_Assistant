@@ -47,3 +47,27 @@ def test_common_modules_import_from_new_package_paths():
     assert GlobalLessonStore is not None
     assert format_prompt is not None
     assert load_prompt is not None
+
+
+def test_format_prompt_renders_system_and_user_templates():
+    prompt = {
+        "system": "Use {mode} mode. Keep JSON example: {\"status\": \"ok\"}.",
+        "user_template": "Dataset: {dataset_path}",
+    }
+
+    rendered = format_prompt(prompt, mode="deep", dataset_path="data.csv")
+
+    assert rendered["system"] == 'Use deep mode. Keep JSON example: {"status": "ok"}.'
+    assert rendered["user"] == "Dataset: data.csv"
+
+
+def test_format_prompt_leaves_unknown_placeholders_unchanged():
+    prompt = {
+        "system": "Use {mode}. Optional {missing_key}.",
+        "user_template": "Dataset: {dataset_path}",
+    }
+
+    rendered = format_prompt(prompt, mode="deep", dataset_path="data.csv")
+
+    assert rendered["system"] == "Use deep. Optional {missing_key}."
+    assert rendered["user"] == "Dataset: data.csv"

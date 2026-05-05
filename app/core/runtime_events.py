@@ -20,6 +20,10 @@ def build_runtime_log_event(
     step: str = "",
     step_number: int | None = None,
     total_steps: int | None = None,
+    session_id: str = "",
+    run_id: str = "",
+    trace_id: str = "",
+    project_uuid: str = "",
     metadata: dict[str, str | int | float | bool | None] | None = None,
 ) -> dict:
     """Build a user-facing runtime log payload with a stable schema."""
@@ -40,6 +44,14 @@ def build_runtime_log_event(
         event["step_number"] = step_number
     if total_steps is not None:
         event["total_steps"] = total_steps
+    if session_id:
+        event["session_id"] = session_id
+    if run_id:
+        event["run_id"] = run_id
+    if trace_id:
+        event["trace_id"] = trace_id
+    if project_uuid:
+        event["project_uuid"] = project_uuid
     if metadata:
         event["metadata"] = metadata
     return event
@@ -50,6 +62,10 @@ def build_runtime_result_event(
     text: str,
     agent: str = "",
     step: str = "complete",
+    session_id: str = "",
+    run_id: str = "",
+    trace_id: str = "",
+    project_uuid: str = "",
     metadata: dict[str, str | int | float | bool | None] | None = None,
 ) -> dict:
     """Build the final streamed result payload for an agent run."""
@@ -62,9 +78,26 @@ def build_runtime_result_event(
         event["agent"] = agent
     if step:
         event["step"] = step
+    if session_id:
+        event["session_id"] = session_id
+    if run_id:
+        event["run_id"] = run_id
+    if trace_id:
+        event["trace_id"] = trace_id
+    if project_uuid:
+        event["project_uuid"] = project_uuid
     if metadata:
         event["metadata"] = metadata
     return event
+
+
+def build_runtime_event_record(*, project_uuid: str, **kwargs) -> dict:
+    from app.agents.runtime.contracts import RunEventRecord
+
+    return {
+        "project_uuid": project_uuid,
+        **RunEventRecord(**kwargs).model_dump(),
+    }
 
 
 def dump_runtime_event(event: dict) -> str:

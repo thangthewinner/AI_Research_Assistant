@@ -7,8 +7,9 @@ import { ResizableColumns } from "@/components/layout/ResizableColumns";
 import { fileNameFromPath, loadPreviewableFile, loadWorkspaceFiles } from "@/components/workspace/api";
 import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
 import { WorkspaceTreePanel } from "@/components/workspace/WorkspaceTreePanel";
-import type { PreviewableFile, ReaderFileTab, RuntimeLogEntry, WorkspaceNode } from "@/components/workspace/model";
+import type { PersistedRuntimeEvent, PreviewableFile, ReaderFileTab, RuntimeLogEntry, WorkspaceNode } from "@/components/workspace/model";
 import { useWorkspaceState } from "@/components/workspace/useWorkspaceState";
+import { fetchProjectRuntimeEvents } from "@/lib/api";
 
 const DRAFT_PROJECT_KEY = "__draft__";
 
@@ -16,8 +17,99 @@ function projectKey(projectId: string | null) {
   return projectId ?? DRAFT_PROJECT_KEY;
 }
 
+function isRuntimeLogKind(value: unknown): value is RuntimeLogEntry["kind"] {
+  return value === "analyze" || value === "operate" || value === "extract" || value === "fault" || value === "result";
+}
+
+function toRuntimeLogEntry(event: PersistedRuntimeEvent): RuntimeLogEntry | null {
+  const metadata = event.metadata ?? {};
+  if (metadata.type !== "log") {
+    return null;
+  }
+
+  const kind = metadata.kind;
+  const title = metadata.title;
+  const detail = metadata.detail;
+  const text = metadata.text;
+  const timestamp = event.timestamp;
+
+  if (
+    !isRuntimeLogKind(kind) ||
+    typeof title !== "string" ||
+    typeof detail !== "string" ||
+    typeof text !== "string" ||
+    typeof timestamp !== "string"
+  ) {
+    return null;
+  }
+
+  const agent = typeof event.agent_name === "string" && event.agent_name.length > 0 ? event.agent_name : undefined;
+  const step = typeof metadata.step === "string" && metadata.step.length > 0 ? metadata.step : undefined;
+  const stepNumber = typeof metadata.step_number === "number" ? metadata.step_number : undefined;
+  const totalSteps = typeof metadata.total_steps === "number" ? metadata.total_steps : undefined;
+
+  const extraMetadata = Object.fromEntries(
+    Object.entries(metadata).filter(
+      ([key, value]) =>
+        !["type", "kind", "title", "detail", "text", "step", "step_number", "total_steps"].includes(key) &&
+        (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value === null)
+    )
+  );
+
+  return {
+    type: "log",
+    kind,
+    title,
+    detail,
+    text,
+    timestamp,
+    project_uuid: event.project_uuid,
+    session_id: event.session_id,
+    run_id: event.run_id,
+    trace_id: event.trace_id,
+    agent,
+    step,
+    step_number: stepNumber,
+    total_steps: totalSteps,
+    metadata: Object.keys(extraMetadata).length > 0 ? extraMetadata : undefined,
+  };
+}
+
+function mergeRuntimeLogs(existing: RuntimeLogEntry[], incoming: RuntimeLogEntry[]) {
+  const merged: RuntimeLogEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of [...existing, ...incoming]) {
+    const key = JSON.stringify([
+      entry.timestamp,
+      entry.project_uuid ?? null,
+      entry.session_id ?? null,
+      entry.run_id ?? null,
+      entry.trace_id ?? null,
+      entry.kind,
+      entry.title,
+      entry.detail,
+      entry.text,
+      entry.agent ?? null,
+      entry.step ?? null,
+      entry.step_number ?? null,
+      entry.total_steps ?? null,
+      entry.metadata ?? null,
+    ]);
+
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(entry);
+  }
+
+  return merged;
+}
+
 export default function Home() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [projectRefresh, setProjectRefresh] = useState(0);
   const [logsByProject, setLogsByProject] = useState<Record<string, RuntimeLogEntry[]>>({});
   const [filesByProject, setFilesByProject] = useState<Record<string, WorkspaceNode[]>>({});
@@ -29,6 +121,7 @@ export default function Home() {
   const { state, openFile, activateTab, closeTab, selectNode, reset } = useWorkspaceState();
   const workspaceRequestIdRef = useRef(0);
   const previewRequestIdRef = useRef(0);
+  const runtimeEventsRequestIdRef = useRef(0);
 
   const activeProjectKey = projectKey(activeProject);
   const activeFileTab = state.tabs.find(
@@ -55,6 +148,7 @@ export default function Home() {
   const handleSelectProject = useCallback(
     (projectUuid: string | null) => {
       setActiveProject(projectUuid);
+      setActiveSessionId(null);
       reset();
     },
     [reset]
@@ -86,6 +180,34 @@ export default function Home() {
         }));
       });
   }, [activeProject, projectRefresh]);
+
+  useEffect(() => {
+    if (!activeProject) {
+      return;
+    }
+
+    const requestId = ++runtimeEventsRequestIdRef.current;
+    fetchProjectRuntimeEvents(activeProject, activeSessionId ?? undefined)
+      .then(({ events }) => {
+        if (runtimeEventsRequestIdRef.current !== requestId) {
+          return;
+        }
+
+        const hydratedLogs = events
+          .map((event) => toRuntimeLogEntry(event as PersistedRuntimeEvent))
+          .filter((event): event is RuntimeLogEntry => event !== null);
+
+        setLogsByProject((prev) => ({
+          ...prev,
+          [activeProject]: mergeRuntimeLogs(prev[activeProject] ?? [], hydratedLogs),
+        }));
+      })
+      .catch(() => {
+        if (runtimeEventsRequestIdRef.current !== requestId) {
+          return;
+        }
+      });
+  }, [activeProject, activeSessionId]);
 
   useEffect(() => {
     if (!activeProject || !activePath) {
@@ -146,7 +268,8 @@ export default function Home() {
     });
   };
 
-  const handleMessageSent = useCallback(() => {
+  const handleMessageSent = useCallback((sessionId: string) => {
+    setActiveSessionId(sessionId);
     setProjectRefresh((prev) => prev + 1);
   }, []);
 

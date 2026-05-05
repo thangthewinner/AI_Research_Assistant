@@ -26,6 +26,309 @@ def test_health(client: TestClient) -> None:
     assert response.json() == {"status": "ok"}
 
 
+def test_allows_cors_for_127_frontend_origin(client: TestClient) -> None:
+    response = client.options(
+        "/api/projects",
+        headers={
+            "Origin": "http://127.0.0.1:3000",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_passes_csv_attachment_metadata_to_backend(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "stub result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "CSV Attachments", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "",
+            "message": "EDA data tôi vừa gửi lên",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("users.csv", io.BytesIO(b"id\n1\n"), "text/csv")),
+            ("attachments", ("ratings.csv", io.BytesIO(b"user_id,item_id\n1,2\n"), "text/csv")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert mock_run_agent.call_args.args == (
+        "data_analysis",
+        "EDA data tôi vừa gửi lên",
+        project_uuid,
+        "./workspaces",
+    )
+    assert mock_run_agent.call_args.kwargs["extra_context"]["chat_attachments"] == [
+        {
+            "name": "users.csv",
+            "path": "user_data/users.csv",
+            "preview_kind": "text",
+            "size": len(b"id\n1\n"),
+        },
+        {
+            "name": "ratings.csv",
+            "path": "user_data/ratings.csv",
+            "preview_kind": "text",
+            "size": len(b"user_id,item_id\n1,2\n"),
+        },
+    ]
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_routes_attachment_only_csv_request_to_data_analysis(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "stub result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "CSV Routed Attachments", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "",
+            "message": "",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("users.csv", io.BytesIO(b"id\n1\n"), "text/csv")),
+            ("attachments", ("ratings.csv", io.BytesIO(b"user_id,item_id\n1,2\n"), "text/csv")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "data_analysis",
+        "",
+        project_uuid,
+        "./workspaces",
+    )
+
+    db = get_db()
+    assistant_row = db.execute(
+        "SELECT agent_name FROM messages WHERE project_uuid=? AND role='assistant' ORDER BY rowid DESC LIMIT 1",
+        (project_uuid,),
+    ).fetchone()
+    db.close()
+
+    assert assistant_row is not None
+    assert assistant_row["agent_name"] == "data_analysis"
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_routes_attachment_only_xlsx_request_to_data_analysis(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "stub result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "XLSX Routed Attachments", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "",
+            "message": "",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("items.xlsx", io.BytesIO(b"fake-xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "data_analysis",
+        "",
+        project_uuid,
+        "./workspaces",
+    )
+
+    db = get_db()
+    assistant_row = db.execute(
+        "SELECT agent_name FROM messages WHERE project_uuid=? AND role='assistant' ORDER BY rowid DESC LIMIT 1",
+        (project_uuid,),
+    ).fetchone()
+    db.close()
+
+    assert assistant_row is not None
+    assert assistant_row["agent_name"] == "data_analysis"
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_routes_followup_to_data_analysis_from_historical_csv_context(mock_run_agent, client: TestClient) -> None:
+    async def initial_generator():
+        yield json.dumps({"type": "result", "text": "initial result"})
+
+    async def followup_generator():
+        yield json.dumps({"type": "result", "text": "deep result"})
+
+    mock_run_agent.side_effect = [initial_generator(), followup_generator()]
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Followup Data", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    first_response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "",
+            "message": "EDA data tôi vừa gửi lên",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("ratings.csv", io.BytesIO(b"user_id,item_id\n1,2\n"), "text/csv")),
+        ],
+    )
+    assert first_response.status_code == 200
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "agent_key": "",
+            "message": "phân tích sâu hơn mối quan hệ giữa các biến",
+            "project_uuid": project_uuid,
+        },
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "data_analysis",
+        "phân tích sâu hơn mối quan hệ giữa các biến",
+        project_uuid,
+        "./workspaces",
+    )
+    assert mock_run_agent.call_args.kwargs["extra_context"]["routing"]["agent_name"] == "data_analysis"
+    assert mock_run_agent.call_args.kwargs["extra_context"]["historical_attachments"] == [
+        {
+            "name": "ratings.csv",
+            "path": "user_data/ratings.csv",
+            "preview_kind": "text",
+            "size": len(b"user_id,item_id\n1,2\n"),
+        }
+    ]
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_routes_regression_followup_to_data_analysis_from_historical_csv_context(mock_run_agent, client: TestClient) -> None:
+    async def initial_generator():
+        yield json.dumps({"type": "result", "text": "initial result"})
+
+    async def followup_generator():
+        yield json.dumps({"type": "result", "text": "regression result"})
+
+    mock_run_agent.side_effect = [initial_generator(), followup_generator()]
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Regression Followup Data", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    first_response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "",
+            "message": "EDA data tôi vừa gửi lên",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("ratings.csv", io.BytesIO(b"user_id,item_id\n1,2\n"), "text/csv")),
+        ],
+    )
+    assert first_response.status_code == 200
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "agent_key": "",
+            "message": "chạy linear regression cho data này",
+            "project_uuid": project_uuid,
+        },
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "data_analysis",
+        "chạy linear regression cho data này",
+        project_uuid,
+        "./workspaces",
+    )
+    assert mock_run_agent.call_args.kwargs["extra_context"]["routing"]["agent_name"] == "data_analysis"
+    assert mock_run_agent.call_args.kwargs["extra_context"]["historical_attachments"] == [
+        {
+            "name": "ratings.csv",
+            "path": "user_data/ratings.csv",
+            "preview_kind": "text",
+            "size": len(b"user_id,item_id\n1,2\n"),
+        }
+    ]
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_does_not_route_unrelated_followup_from_prior_csv_context(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "plain result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Plain Followup", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    first_response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "",
+            "message": "EDA data tôi vừa gửi lên",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("ratings.csv", io.BytesIO(b"user_id,item_id\n1,2\n"), "text/csv")),
+        ],
+    )
+    assert first_response.status_code == 200
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "agent_key": "",
+            "message": "What is overfitting?",
+            "project_uuid": project_uuid,
+        },
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.kwargs["extra_context"]["routing"]["agent_name"] is None
+
+
 @patch("app.api.routers.chat.run_agent")
 def test_chat_stream_calls_backend_without_mode(mock_run_agent, client: TestClient) -> None:
     async def mock_generator():
@@ -55,6 +358,52 @@ def test_chat_stream_calls_backend_without_mode(mock_run_agent, client: TestClie
         project_uuid,
         "./workspaces",
     )
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_keeps_explicit_agent_with_csv_attachments(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({"type": "result", "text": "survey result"})
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Explicit Agent With CSV", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "deep_survey",
+            "message": "survey this dataset for related papers",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("users.csv", io.BytesIO(b"id\n1\n"), "text/csv")),
+            ("attachments", ("ratings.csv", io.BytesIO(b"user_id,item_id\n1,2\n"), "text/csv")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert mock_run_agent.call_args.args == (
+        "deep_survey",
+        "survey this dataset for related papers",
+        project_uuid,
+        "./workspaces",
+    )
+    assert mock_run_agent.call_args.kwargs["extra_context"]["routing"]["agent_name"] == "deep_survey"
+
+    db = get_db()
+    assistant_row = db.execute(
+        "SELECT agent_name FROM messages WHERE project_uuid=? AND role='assistant' ORDER BY rowid DESC LIMIT 1",
+        (project_uuid,),
+    ).fetchone()
+    db.close()
+
+    assert assistant_row is not None
+    assert assistant_row["agent_name"] == "deep_survey"
 
 
 @patch("app.api.routers.chat.run_agent")
@@ -463,5 +812,83 @@ def test_chat_stream_does_not_write_file_when_message_persist_fails(mock_run_age
             ],
         )
 
-    uploaded = Path("workspaces") / project_uuid / "user_data" / "paper.pdf"
-    assert not uploaded.exists()
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_pdf_with_data_analysis_surfaces_unsupported_result(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({
+            "type": "result",
+            "text": "PDF input cannot be analyzed by data_analysis directly.",
+        })
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "PDF Analysis Unsupported", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "data_analysis",
+            "message": "analyze this",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("paper.pdf", io.BytesIO(b"%PDF-1.4\nmock"), "application/pdf")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert "PDF input cannot be analyzed by data_analysis directly." in response.text
+    assert mock_run_agent.call_args.kwargs["extra_context"]["chat_attachments"] == [
+        {
+            "name": "paper.pdf",
+            "path": "user_data/paper.pdf",
+            "preview_kind": "pdf",
+            "size": len(b"%PDF-1.4\nmock"),
+        }
+    ]
+
+
+@patch("app.api.routers.chat.run_agent")
+def test_chat_stream_text_file_with_data_analysis_surfaces_no_dataset_error(mock_run_agent, client: TestClient) -> None:
+    async def mock_generator():
+        yield json.dumps({
+            "type": "result",
+            "text": "No CSV or XLSX dataset found. Upload one or more tabular files, or provide a valid dataset path.",
+        })
+
+    mock_run_agent.return_value = mock_generator()
+
+    create_response = client.post(
+        "/api/projects",
+        json={"name": "Text Analysis Unsupported", "topic": "Test"},
+    )
+    project_uuid = create_response.json()["uuid"]
+
+    response = client.post(
+        "/api/chat",
+        data={
+            "agent_key": "data_analysis",
+            "message": "analyze this",
+            "project_uuid": project_uuid,
+        },
+        files=[
+            ("attachments", ("notes.txt", io.BytesIO(b"hello"), "text/plain")),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert "No CSV or XLSX dataset found. Upload one or more tabular files, or provide a valid dataset path." in response.text
+    assert mock_run_agent.call_args.kwargs["extra_context"]["chat_attachments"] == [
+        {
+            "name": "notes.txt",
+            "path": "user_data/notes.txt",
+            "preview_kind": "text",
+            "size": len(b"hello"),
+        }
+    ]

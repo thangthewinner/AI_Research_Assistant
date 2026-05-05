@@ -9,11 +9,27 @@ export interface RuntimeLogEntry {
   detail: string;
   text: string;
   timestamp: string;
+  project_uuid?: string;
+  session_id?: string;
+  run_id?: string;
+  trace_id?: string;
   agent?: string;
   step?: string;
   step_number?: number;
   total_steps?: number;
   metadata?: Record<string, string | number | boolean | null>;
+}
+
+export interface PersistedRuntimeEvent {
+  project_uuid: string;
+  session_id: string;
+  run_id: string;
+  trace_id: string;
+  timestamp: string;
+  event_type: string;
+  agent_name: string;
+  status: string;
+  metadata: Record<string, unknown>;
 }
 
 export interface WorkspaceNode {
