@@ -38,6 +38,7 @@ class ChatPayload(BaseModel):
     agent_key: str
     message: str
     project_uuid: str | None = None
+    session_id: str | None = None
 
 
 class PipelineStepPayload(BaseModel):
@@ -77,6 +78,19 @@ def _load_chat_history(project_uuid: str) -> list[dict]:
 
 def _normalize_agent_name(agent_key: str) -> str:
     return agent_key.lstrip("@").replace("-", "_")
+
+
+def _collect_historical_attachments(chat_history: list[dict]) -> list[dict]:
+    attachments: list[dict] = []
+    seen_paths: set[str] = set()
+    for item in chat_history:
+        for attachment in item.get("attachments", []) or []:
+            path = str(attachment.get("path", "")).strip()
+            if not path or path in seen_paths:
+                continue
+            attachments.append(attachment)
+            seen_paths.add(path)
+    return attachments
 
 
 def _validate_chat_inputs(message: str, attachments: list) -> None:
@@ -148,6 +162,7 @@ async def _parse_chat_request(request: Request) -> tuple[ChatPayload, list, bool
         agent_key=str(form.get("agent_key", "")),
         message=str(form.get("message", "")),
         project_uuid=str(form.get("project_uuid")) if form.get("project_uuid") else None,
+        session_id=str(form.get("session_id")) if form.get("session_id") else None,
     )
     attachments = [
         value
@@ -192,12 +207,15 @@ async def chat_stream(request: Request) -> EventSourceResponse:
         raise
 
     chat_history = _load_chat_history(project_uuid)
+    historical_attachments = _collect_historical_attachments(chat_history)
     assistant_routing = route_request(
         message=message,
         agent_name=agent_name,
         attachments=attachments,
+        chat_history=chat_history,
     )
     assistant_agent_name = assistant_routing["agent_name"] or ""
+    execution_agent_name = assistant_agent_name or agent_name
 
     async def event_generator():
         if not payload.project_uuid:
@@ -209,13 +227,15 @@ async def chat_stream(request: Request) -> EventSourceResponse:
             }
         try:
             async for raw_chunk in run_agent(
-                agent_name,
+                execution_agent_name,
                 message,
                 project_uuid,
                 workspace_root,
                 extra_context={
+                    "session_id": payload.session_id,
                     "chat_history": chat_history,
                     "chat_attachments": attachments,
+                    "historical_attachments": historical_attachments,
                     "routing": assistant_routing,
                 },
             ):

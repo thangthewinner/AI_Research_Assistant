@@ -17,10 +17,17 @@ interface ChatPanelProps {
   onLog: (projectKey: string, entry: RuntimeLogEntry) => void;
   onClearLogs: (projectKey: string) => void;
   onOpenAttachment: (path: string) => void;
-  onMessageSent: () => void;
+  onMessageSent: (sessionId: string) => void;
 }
 
 const DRAFT_PROJECT_KEY = "__draft__";
+
+function createSessionId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function projectKey(projectId: string | null) {
   return projectId ?? DRAFT_PROJECT_KEY;
@@ -61,6 +68,7 @@ export function ChatPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const historyRequestIdRef = useRef(0);
   const currentProjectRef = useRef<string | null>(activeProject);
+  const sessionIdRef = useRef(createSessionId());
 
   const activeProjectKey = projectKey(activeProject);
   const activeMessages = useMemo(() => messageStateByProject[activeProjectKey] ?? [], [messageStateByProject, activeProjectKey]);
@@ -154,6 +162,7 @@ export function ChatPanel({
         agentKey: sendAgent,
         message: msg,
         projectUuid: currentProjectRef.current,
+        sessionId: sessionIdRef.current,
         attachments,
         signal: controller.signal,
       })) {
@@ -242,7 +251,8 @@ export function ChatPanel({
 
     await doSend(text, agentKey, attachments);
     setPendingAttachmentsState({ projectId: activeProject, files: [] });
-    onMessageSent();
+    onMessageSent(sessionIdRef.current);
+    sessionIdRef.current = createSessionId();
   };
 
   const handleOpenAttachment = (attachment: ChatAttachment) => {

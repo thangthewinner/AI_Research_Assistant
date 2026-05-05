@@ -1,13 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-vi.mock("@/lib/api", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-  return {
-    ...actual,
-    API_ORIGIN: "http://localhost:8000",
-  };
-});
-
+import { API_ORIGIN } from "@/lib/api";
 import { mapWorkspaceFile, toPreviewKind, toPreviewableFile } from "./api";
 
 describe("toPreviewKind", () => {
@@ -73,7 +66,7 @@ describe("toPreviewableFile", () => {
     });
 
     expect(file.assetUrl).toBe(
-      "http://localhost:8000/api/projects/project-1/files/deliverables/paper.pdf/content"
+      `${API_ORIGIN}/api/projects/project-1/files/deliverables/paper.pdf/content`
     );
   });
 
@@ -83,7 +76,7 @@ describe("toPreviewableFile", () => {
     });
 
     expect(file.assetUrl).toBe(
-      "http://localhost:8000/api/projects/project-1/files/deliverables/paper.pdf/content"
+      `${API_ORIGIN}/api/projects/project-1/files/deliverables/paper.pdf/content`
     );
   });
 
@@ -93,7 +86,7 @@ describe("toPreviewableFile", () => {
     });
 
     expect(file.assetUrl).toBe(
-      "http://localhost:8000/api/projects/project-1/files/deliverables/my%20file%20%231%3F.pdf/content"
+      `${API_ORIGIN}/api/projects/project-1/files/deliverables/my%20file%20%231%3F.pdf/content`
     );
   });
 });

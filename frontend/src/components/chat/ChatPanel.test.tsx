@@ -104,12 +104,14 @@ describe("ChatPanel", () => {
       agentKey: "",
       message: "hello world",
       projectUuid: "project-1",
+      sessionId: expect.any(String),
       attachments: [file],
       signal: expect.any(AbortSignal),
     });
     expect(streamChatMock.mock.calls[0]).toHaveLength(1);
     expect(onClearLogs).toHaveBeenCalledWith("project-1");
     expect(onMessageSent).toHaveBeenCalledTimes(1);
+    expect(onMessageSent).toHaveBeenCalledWith(expect.any(String));
   });
 
   it("forwards structured runtime logs to workspace panel", async () => {
@@ -124,6 +126,10 @@ describe("ChatPanel", () => {
           detail: "Workspace, project state, and supporting context are ready for execution.",
           text: "Loaded runtime context — Workspace, project state, and supporting context are ready for execution.",
           timestamp: "2026-05-01T00:00:00Z",
+          project_uuid: "project-1",
+          session_id: "sess_1",
+          run_id: "run_1",
+          trace_id: "trace_1",
           agent: "deep_survey",
           step: "load_context",
           step_number: 2,
@@ -162,6 +168,10 @@ describe("ChatPanel", () => {
         detail: "Workspace, project state, and supporting context are ready for execution.",
         text: "Loaded runtime context — Workspace, project state, and supporting context are ready for execution.",
         timestamp: "2026-05-01T00:00:00Z",
+        project_uuid: "project-1",
+        session_id: "sess_1",
+        run_id: "run_1",
+        trace_id: "trace_1",
         agent: "deep_survey",
         step: "load_context",
         step_number: 2,

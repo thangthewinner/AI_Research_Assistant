@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Literal, TypeGuard, TypedDict
 
+from app.agents.analysis.analysis_intent import classify_analysis_intent, has_tabular_data_context
+
 
 class AutoRouteRoutingResult(TypedDict):
     kind: Literal["auto_route"]
@@ -44,6 +46,7 @@ _RESEARCH_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("reproduce", "reproduce_paper"),
     ("dataset", "data_analysis"),
     ("csv", "data_analysis"),
+    ("xlsx", "data_analysis"),
     ("analyze", "data_analysis"),
     ("latex", "paper_writing"),
     ("write paper", "paper_writing"),
@@ -54,10 +57,19 @@ def route_request(
     message: str,
     agent_name: str,
     attachments: list[dict] | None,
+    chat_history: list[dict] | None = None,
 ) -> RoutingResult:
     normalized_agent = agent_name.strip().lstrip("@").replace("-", "_")
     if normalized_agent:
         return agent_route(normalized_agent)
+
+    attachments = attachments or []
+    chat_history = chat_history or []
+
+    if has_tabular_data_context(attachments, chat_history):
+        intent = classify_analysis_intent(message, attachments, chat_history)
+        if intent["kind"] != "summary":
+            return agent_route("data_analysis")
 
     text = message.lower()
     if attachments:
