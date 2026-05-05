@@ -7,7 +7,9 @@ import pytest
 
 from app.agents.analysis.data_analysis import (
     _execute_sections,
+    _extract_evidence_metrics,
     _extract_section_finding,
+    _rank_section_findings,
     _read_dataset,
     _write_report,
     run,
@@ -29,6 +31,132 @@ def _base_state() -> dict:
         "result": None,
         "retry_count": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_execute_sections_falls_back_when_shape_dtypes_code_fails_validation(monkeypatch):
+    async def _fake_llm_call(_model, _system, _user, state=None):
+        return "SHAPE_DTYPES_SUMMARY: invalid"
+
+    class _ValidationResult:
+        def __init__(self, valid):
+            self.valid = valid
+            self.errors = ["SyntaxError: invalid syntax at line 54, column 28"] if not valid else []
+
+    async def _fake_uv_run(code, _workspace_path, timeout=120, sandbox=True):
+        assert code.startswith("\nimport pandas as pd")
+        yield "File: data.csv\n"
+        yield "Rows: 10\n"
+        yield "Columns: 3\n"
+        yield "Dtypes: user_id=int64, spend=float64, segment=object\n\n"
+        yield "SHAPE_DTYPES_SUMMARY: Rows: 10; Columns: 3 in data.csv\n"
+
+    def _validate(code):
+        return _ValidationResult(valid="SHAPE_DTYPES_SUMMARY:" not in code)
+
+    monkeypatch.setattr("app.agents.analysis.data_analysis.llm_call", _fake_llm_call)
+    monkeypatch.setattr("app.tools.validation.code_validator.validate_code", _validate)
+    monkeypatch.setattr("app.tools.execution.uv_executor.uv_run", _fake_uv_run)
+    monkeypatch.setattr("app.agents.analysis.data_analysis.get_settings", lambda: type("S", (), {"llm_model_fast": "fast"})())
+
+    state = {
+        **_base_state(),
+        "context_variables": {
+            "sections": ["shape/dtypes"],
+            "dataset_path_prompt": "data.csv",
+            "dataset_rel": "data.csv",
+            "dataset_sources": [
+                {
+                    "name": "data.csv",
+                    "relative_path": "data.csv",
+                    "absolute_path": "/tmp/ws/p1/data.csv",
+                }
+            ],
+            "schema": {"columns": ["user_id", "spend", "segment"]},
+        },
+    }
+
+    out = await _execute_sections(state)
+
+    item = out["context_variables"]["section_outputs"][0]
+    assert item["success"] is True
+    assert "SHAPE_DTYPES_SUMMARY:" in item["output"]
+    assert "invalid syntax at line 54, column 28" not in item["output"]
+
+
+def test_rank_section_findings_penalizes_identifier_headlines_when_better_metric_exists():
+    ranked = _rank_section_findings(
+        [
+            {
+                "section": "distributions",
+                "success": True,
+                "output": "DISTRIBUTIONS_SUMMARY: Distribution for user_id: mean=502.00, median=501.00, min=1.00, max=999.00 in data.csv\nOBSERVED: user IDs span 1 to 999\n",
+                "code": "",
+            },
+            {
+                "section": "outliers",
+                "success": True,
+                "output": "OUTLIERS_SUMMARY: spend outliers=7 in data.csv\nOBSERVED: spend outliers include 900.0, 1100.0\n",
+                "code": "",
+            },
+        ]
+    )
+
+    assert ranked[0]["section"] == "outliers"
+    assert "spend" in ranked[0]["finding"]
+
+
+def test_rank_section_findings_demotes_shape_dtypes_when_stronger_sections_exist():
+    ranked = _rank_section_findings(
+        [
+            {
+                "section": "shape/dtypes",
+                "success": True,
+                "output": "SHAPE_DTYPES_SUMMARY: Rows: 1000; Columns: 12 in data.csv\nOBSERVED: dataset has 1000 rows\n",
+                "code": "",
+            },
+            {
+                "section": "missing values",
+                "success": True,
+                "output": "MISSING_VALUES_SUMMARY: missing values in churn_score=42 in data.csv\nOBSERVED: churn_score missingness clusters in one segment\n",
+                "code": "",
+            },
+            {
+                "section": "correlations",
+                "success": True,
+                "output": "CORRELATIONS_SUMMARY: strongest pair spend vs orders = 0.81 in data.csv\nOBSERVED: spend rises with order count\n",
+                "code": "",
+            },
+        ]
+    )
+
+    assert [item["section"] for item in ranked[:2]] == ["missing values", "correlations"]
+    assert ranked[-1]["section"] == "shape/dtypes"
+
+
+def test_extract_evidence_metrics_filters_generic_lines():
+    metrics = _extract_evidence_metrics(
+        "Correlation summary:\n"
+        "Not enough numeric columns for correlation analysis.\n"
+        "CORRELATIONS_SUMMARY: strongest pair spend vs orders = 0.81 in data.csv\n"
+        "Correlation between spend and orders = 0.81\n"
+    )
+
+    assert metrics == [
+        "CORRELATIONS_SUMMARY: strongest pair spend vs orders = 0.81 in data.csv",
+        "Correlation between spend and orders = 0.81",
+    ]
+
+
+def test_extract_evidence_metrics_drops_zero_signal_outlier_lines():
+    metrics = _extract_evidence_metrics(
+        "Outlier column: user_id\n"
+        "Outlier count: 0\n"
+        "OUTLIERS_SUMMARY: price outliers=0 in data.csv\n"
+        "Correlation between spend and orders = 0.81\n"
+    )
+
+    assert metrics == ["Correlation between spend and orders = 0.81"]
 
 
 @pytest.mark.asyncio
