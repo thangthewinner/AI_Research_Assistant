@@ -232,7 +232,7 @@ async def chat_stream(request: Request) -> EventSourceResponse:
                 project_uuid,
                 workspace_root,
                 extra_context={
-                    "session_id": payload.session_id,
+                    "session_id": payload.session_id or project_uuid,
                     "chat_history": chat_history,
                     "chat_attachments": attachments,
                     "historical_attachments": historical_attachments,

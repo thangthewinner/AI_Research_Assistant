@@ -540,6 +540,63 @@ async def test_execute_sections_falls_back_for_time_series_column_mismatch(monke
 
 
 @pytest.mark.asyncio
+async def test_read_dataset_rejects_pdf_only_attachment_bundle(tmp_path, monkeypatch):
+    workspace_root = tmp_path / "workspaces"
+    project_root = workspace_root / "p1"
+    user_data = project_root / "user_data"
+    user_data.mkdir(parents=True)
+    (user_data / "paper.pdf").write_bytes(b"%PDF-1.4\nmock")
+
+    monkeypatch.setattr("app.agents.analysis.data_analysis.get_settings", lambda: type("S", (), {"workspace_root": str(workspace_root)})())
+
+    state = {
+        **_base_state(),
+        "workspace_path": str(project_root),
+        "task_input": "analyze this pdf",
+        "context_variables": {
+            "chat_attachments": [
+                {"name": "paper.pdf", "path": "user_data/paper.pdf", "preview_kind": "pdf", "size": len(b"%PDF-1.4\nmock")},
+            ]
+        },
+    }
+
+    out = await _read_dataset(state)
+
+    assert out["result"] is not None
+    assert out["result"]["status"] == "failed"
+    assert out["result"]["error"] == "No CSV or XLSX dataset found. Upload one or more tabular files, or provide a valid dataset path."
+
+
+@pytest.mark.asyncio
+async def test_read_dataset_rejects_historical_pdf_only_attachment_bundle(tmp_path, monkeypatch):
+    workspace_root = tmp_path / "workspaces"
+    project_root = workspace_root / "p1"
+    user_data = project_root / "user_data"
+    user_data.mkdir(parents=True)
+    (user_data / "paper.pdf").write_bytes(b"%PDF-1.4\nmock")
+
+    monkeypatch.setattr("app.agents.analysis.data_analysis.get_settings", lambda: type("S", (), {"workspace_root": str(workspace_root)})())
+
+    state = {
+        **_base_state(),
+        "workspace_path": str(project_root),
+        "task_input": "follow up on the uploaded file",
+        "context_variables": {
+            "chat_attachments": [],
+            "historical_attachments": [
+                {"name": "paper.pdf", "path": "user_data/paper.pdf", "preview_kind": "pdf", "size": len(b"%PDF-1.4\nmock")},
+            ],
+        },
+    }
+
+    out = await _read_dataset(state)
+
+    assert out["result"] is not None
+    assert out["result"]["status"] == "failed"
+    assert out["result"]["error"] == "No CSV or XLSX dataset found. Upload one or more tabular files, or provide a valid dataset path."
+
+
+@pytest.mark.asyncio
 async def test_plan_analysis_merges_regression_intent_sections(monkeypatch):
     async def _fake_llm_call(_model, _system, _user, state=None):
         return '{"sections": ["distributions"]}'
@@ -986,7 +1043,7 @@ async def test_write_report_persists_notebook_and_script_artifacts(tmp_path):
     out = await _write_report(state)
 
     notebook_path = project_root / "notebook" / "eda.ipynb"
-    script_path = project_root / "notebook" / "eda_sections.py"
+    script_path = project_root / "notebook" / "eda.py"
     report_path = project_root / "deliverables" / "eda_report.md"
     stats_path = project_root / "deliverables" / "stats.json"
 
@@ -996,8 +1053,19 @@ async def test_write_report_persists_notebook_and_script_artifacts(tmp_path):
     assert stats_path.exists()
 
     notebook = json.loads(notebook_path.read_text())
-    assert notebook["cells"][0]["source"][0] == "# EDA Notebook\n"
-    assert any(cell.get("source") == ["## Top Insights\n", "- **overview** [low]: rows=2\n", "  - Interpretation: Sample is shallow.\n", "  - Evidence: rows=2\n"] for cell in notebook["cells"] if cell.get("cell_type") == "markdown")
+    markdown_cells = [cell for cell in notebook["cells"] if cell.get("cell_type") == "markdown"]
+    code_cells = [cell for cell in notebook["cells"] if cell.get("cell_type") == "code"]
+    assert any("# EDA Notebook\n" in "".join(cell.get("source", [])) for cell in markdown_cells)
+    assert any(
+        "".join(cell.get("source", []))
+        == "## Top Insights\n- **overview** [low]: rows=2\n  - Interpretation: Sample is shallow.\n  - Evidence: rows=2\n"
+        for cell in markdown_cells
+    )
+    overview_code = next(
+        "".join(cell.get("source", [])) for cell in code_cells if "# --- overview ---\n" in "".join(cell.get("source", []))
+    )
+    assert "print('rows=2')" in overview_code
+    assert notebook["metadata"]["kernelspec"]["name"] == "python3"
     assert "print('rows=2')" in script_path.read_text()
 
     report = report_path.read_text()
@@ -1013,7 +1081,7 @@ async def test_write_report_persists_notebook_and_script_artifacts(tmp_path):
     assert stats["evidence"][0]["metrics"] == ["rows=2"]
     assert stats["artifacts"][:4] == [
         "notebook/eda.ipynb",
-        "notebook/eda_sections.py",
+        "notebook/eda.py",
         "deliverables/eda_report.md",
         "deliverables/stats.json",
     ]
@@ -1021,7 +1089,7 @@ async def test_write_report_persists_notebook_and_script_artifacts(tmp_path):
     manifest = out["context_variables"]["artifact_manifest"]
     assert [item["path"] for item in manifest["artifacts"][:4]] == [
         "notebook/eda.ipynb",
-        "notebook/eda_sections.py",
+        "notebook/eda.py",
         "deliverables/eda_report.md",
         "deliverables/stats.json",
     ]
@@ -1111,6 +1179,10 @@ async def test_write_report_generates_bundle_figure_artifacts_and_notebook_previ
     ]
     assert any("eda_bundle_overview.svg" in html_output for html_output in html_outputs)
     assert any("eda_missing_values.svg" in html_output for html_output in html_outputs)
+    assert any(
+        cell.get("cell_type") == "code" and "# --- shape/dtypes ---\n" in "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+    )
 
     report = report_path.read_text()
     assert "## Top Insights" in report
@@ -1123,6 +1195,12 @@ async def test_write_report_generates_bundle_figure_artifacts_and_notebook_previ
 
     stats = json.loads(stats_path.read_text())
     assert stats["figures"] == ["eda_bundle_overview.svg", "eda_missing_values.svg"]
+    assert stats["artifacts"][:4] == [
+        "notebook/eda.ipynb",
+        "notebook/eda.py",
+        "deliverables/eda_report.md",
+        "deliverables/stats.json",
+    ]
     assert stats["section_findings"][0]["confidence"] == "low"
     assert stats["analysis_limitations"] == ["bundle rows are aggregated"]
     assert stats["recommended_next_cuts"] == ["join shared ids"]

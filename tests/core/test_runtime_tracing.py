@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from app.core.runtime_tracing import (
-    build_langfuse_event,
     build_runtime_trace_context,
     build_terminal_trace_record,
+    build_trace_event,
+    emit_trace_event,
     mirror_runtime_event_to_terminal,
 )
 
@@ -44,7 +46,67 @@ def test_build_terminal_trace_record_enriches_payload():
     }
 
 
-def test_mirror_runtime_event_to_terminal_writes_json_line():
+def test_build_trace_event_preserves_ids_and_metadata():
+    metadata = {
+        "session_id": "sess-1",
+        "trace_id": "trace-1",
+        "kind": "operate",
+        "title": "Loaded runtime context",
+    }
+
+    event = build_trace_event(
+        trace_id="trace-1",
+        session_id="sess-1",
+        run_id="run-1",
+        agent_name="data_analysis",
+        event_type="runtime.load_context",
+        metadata=metadata,
+    )
+
+    assert event == {
+        "trace_id": "trace-1",
+        "session_id": "sess-1",
+        "run_id": "run-1",
+        "agent_name": "data_analysis",
+        "event_type": "runtime.load_context",
+        "metadata": metadata,
+    }
+
+
+def test_emit_trace_event_is_noop():
+    assert emit_trace_event({"trace_id": "trace-1"}) is None
+
+
+def test_mirror_runtime_event_to_terminal_writes_json_line(caplog):
+    context = build_runtime_trace_context(
+        project_uuid="project-1",
+        session_id="sess-1",
+        run_id="run-1",
+        trace_id="trace-1",
+    )
+    payload = {
+        "type": "result",
+        "kind": "result",
+        "title": "Agent run completed",
+        "detail": "done",
+        "agent": "data_analysis",
+        "step": "complete",
+        "text": "done",
+        "timestamp": "2026-05-04T00:00:00Z",
+    }
+
+    with caplog.at_level(logging.INFO, logger="app.core.runtime_tracing"):
+        record = mirror_runtime_event_to_terminal(
+            payload=payload,
+            context=context,
+            event_type="runtime.result",
+            status="success",
+        )
+
+    assert caplog.messages == [json.dumps(record, default=str, ensure_ascii=False)]
+
+
+def test_mirror_runtime_event_to_terminal_writes_json_line_to_custom_sink():
     context = build_runtime_trace_context(
         project_uuid="project-1",
         session_id="sess-1",
@@ -70,52 +132,3 @@ def test_mirror_runtime_event_to_terminal_writes_json_line():
     )
 
     assert calls == [(json.dumps(record, default=str, ensure_ascii=False), True)]
-
-
-def test_build_langfuse_event_maps_runtime_payload():
-    context = build_runtime_trace_context(
-        project_uuid="project-1",
-        session_id="sess-1",
-        run_id="run-1",
-        trace_id="trace-1",
-    )
-    payload = {
-        "type": "log",
-        "kind": "analyze",
-        "title": "Parsed request intent",
-        "detail": "Selected execution path.",
-        "text": "Parsed request intent — Selected execution path.",
-        "timestamp": "2026-05-04T00:00:00Z",
-        "agent": "data_analysis",
-        "step": "parse_intent",
-        "metadata": {"retry_count": 1},
-    }
-
-    event = build_langfuse_event(
-        payload=payload,
-        context=context,
-        event_type="runtime.parse_intent",
-        status="running",
-    )
-
-    assert event == {
-        "trace_id": "trace-1",
-        "session_id": "sess-1",
-        "run_id": "run-1",
-        "name": "runtime.parse_intent",
-        "status": "running",
-        "timestamp": "2026-05-04T00:00:00Z",
-        "input": {
-            "project_uuid": "project-1",
-            "agent": "data_analysis",
-            "step": "parse_intent",
-        },
-        "output": {
-            "type": "log",
-            "kind": "analyze",
-            "title": "Parsed request intent",
-            "detail": "Selected execution path.",
-            "text": "Parsed request intent — Selected execution path.",
-            "metadata": {"retry_count": 1},
-        },
-    }
