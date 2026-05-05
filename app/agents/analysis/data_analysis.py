@@ -190,6 +190,83 @@ def _summary_tag(section: str) -> str:
     return f"{normalized.upper()}_SUMMARY"
 
 
+def _is_identifier_like_name(name: str) -> bool:
+    lowered = str(name).strip().lower()
+    if not lowered:
+        return False
+    return bool(
+        lowered == "id"
+        or lowered.endswith("_id")
+        or "uuid" in lowered
+        or lowered.endswith("_key")
+        or lowered.startswith("id_")
+    )
+
+
+def _contains_identifier_headline(text: str) -> bool:
+    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text)
+    return any(_is_identifier_like_name(token) for token in tokens)
+
+
+def _is_generic_evidence_line(line: str) -> bool:
+    lowered = line.strip().lower()
+    if not lowered:
+        return True
+    generic_prefixes = (
+        "correlation summary:",
+        "distribution summary:",
+        "top categories: none",
+        "missing by column: none",
+        "common columns across files:",
+        "outlier column:",
+    )
+    generic_fragments = (
+        "not enough numeric columns for correlation analysis",
+        "not enough numeric overlap for correlation analysis",
+        "no numeric column available",
+        "no numeric columns available for outlier analysis",
+        "no valid time series column found",
+        "no strong numeric relationships computed",
+    )
+    if lowered.endswith(":"):
+        return True
+    if any(lowered.startswith(prefix) for prefix in generic_prefixes):
+        return True
+    return any(fragment in lowered for fragment in generic_fragments)
+
+
+def _is_zero_signal_line(line: str) -> bool:
+    lowered = line.strip().lower()
+    if not lowered:
+        return True
+    zero_patterns = (
+        r"^outlier count:\s*0(?:\.0+)?$",
+        r"^outliers?\s*=\s*0(?:\.0+)?(?:\b|\s|$)",
+        r"^outliers?_summary:\s*.*\boutliers?\s*=\s*0(?:\.0+)?(?:\b|\s|$)",
+        r"^total missing values:\s*0(?:\.0+)?$",
+        r"^[^=\s]+\s*=\s*0(?:\.0+)?$",
+        r"^no outliers detected(?:\b|\s|$)",
+        r"^missing by column:\s*none$",
+    )
+    return any(re.match(pattern, lowered) for pattern in zero_patterns)
+
+
+def _prefer_non_identifier_columns(columns: list[str], minimum: int = 1) -> list[str]:
+    preferred = [column for column in columns if not _is_identifier_like_name(column)]
+    if len(preferred) >= minimum:
+        return preferred
+    return columns
+
+
+def _finding_score_penalty(section: str, finding: str) -> int:
+    penalty = 4 if _contains_identifier_headline(finding) else 0
+    if section == "shape/dtypes":
+        penalty += 5
+    if _is_zero_signal_line(finding):
+        penalty += 3
+    return penalty
+
+
 def _normalized_metric_lines(output: str) -> list[str]:
     lines: list[str] = []
     weak_patterns = (
@@ -202,9 +279,9 @@ def _normalized_metric_lines(output: str) -> list[str]:
         line = raw_line.strip()
         if not line:
             continue
-        if line.startswith(("Traceback", "File ", "warning:", "- ")):
+        if _is_generic_evidence_line(line):
             continue
-        if line.endswith(":"):
+        if line.startswith(("Traceback", "File ", "warning:", "- ")):
             continue
         if any(token in line for token in ("dtype:", "Series([],", "Dataframe shape:")):
             continue
@@ -229,6 +306,9 @@ def _extract_section_finding(section: str, output: str) -> str | None:
     if not lines:
         return None
 
+    meaningful_lines = [line for line in lines if not _is_zero_signal_line(line)]
+    candidate_lines = meaningful_lines or lines
+
     section_key = section.lower()
     section_preferences: dict[str, tuple[str, ...]] = {
         "shape/dtypes": ("shape:", "rows:", "columns:"),
@@ -241,7 +321,7 @@ def _extract_section_finding(section: str, output: str) -> str | None:
 
     preferred_tokens = section_preferences.get(section_key, ())
     for token in preferred_tokens:
-        for line in lines:
+        for line in candidate_lines:
             if token in line.lower():
                 return line
 
@@ -263,7 +343,7 @@ def _extract_section_finding(section: str, output: str) -> str | None:
         "total missing values",
     )
 
-    for line in lines:
+    for line in candidate_lines:
         lowered = line.lower()
         score = 0
         if any(token in lowered for token in generic_tokens):
@@ -280,7 +360,7 @@ def _extract_section_finding(section: str, output: str) -> str | None:
     if scored_lines:
         scored_lines.sort(key=lambda item: (-item[0], len(item[1])))
         return scored_lines[0][1]
-    return lines[0]
+    return candidate_lines[0]
 
 
 def _ensure_summary_line(section: str, output: str) -> str:
@@ -330,13 +410,18 @@ def _confidence_for_output(output: str, section: str) -> str:
     limitation_count = len(_extract_prefixed_lines(output, "LIMITATION"))
     observed_count = len(_extract_prefixed_lines(output, "OBSERVED"))
     numeric_count = len(_extract_numeric_tokens(output))
+    evidence_metrics = _extract_evidence_metrics(output)
+    generic_metric_count = sum(1 for metric in evidence_metrics if _is_generic_evidence_line(metric))
+    identifier_penalty = 1 if _contains_identifier_headline(_extract_section_finding(section, output) or "") else 0
     if limitation_count >= 2:
         return "low"
-    if observed_count >= 2 and numeric_count >= 4:
+    if generic_metric_count >= max(1, len(evidence_metrics)):
+        return "low"
+    if observed_count >= 2 and numeric_count >= 4 and identifier_penalty == 0:
         return "high"
-    if observed_count >= 1 and numeric_count >= 2:
+    if observed_count >= 1 and numeric_count >= 2 and identifier_penalty == 0:
         return "medium"
-    if section == "shape/dtypes":
+    if section == "shape/dtypes" and numeric_count >= 2:
         return "medium"
     return "low"
 
@@ -345,9 +430,10 @@ def _extract_evidence_metrics(output: str) -> list[str]:
     metrics: list[str] = []
     for raw_line in output.splitlines():
         line = raw_line.strip()
-        if not line:
+        if not line or _is_generic_evidence_line(line) or _is_zero_signal_line(line):
             continue
-        if any(token in line.lower() for token in ("mean=", "median=", "min=", "max=", "rows:", "columns:", "date range", "outlier", "missing", "correlation", "duplicate")):
+        lowered = line.lower()
+        if any(token in lowered for token in ("mean=", "median=", "min=", "max=", "rows:", "columns:", "date range", "outlier", "missing", "correlation", "duplicate")):
             metrics.append(line)
         if len(metrics) == 5:
             break
@@ -390,8 +476,11 @@ def _rank_section_findings(section_outputs: list[dict], limit: int = 5) -> list[
         score += min(len(record["evidence_metrics"]), 4)
         if any(token in record["finding"].lower() for token in ("outlier", "correlation", "missing", "duplicate", "imbalance", "range")):
             score += 2
+        if record["section"] in {"missing values", "distributions", "correlations", "outliers", "time series"}:
+            score += 2
         if record["limitations"]:
             score -= 1
+        score -= _finding_score_penalty(record["section"], record["finding"])
         ranked.append((score, record))
     ranked.sort(key=lambda item: (-item[0], item[1]["section"]))
     return [record for _, record in ranked[:limit]]
@@ -517,8 +606,11 @@ for source in sources:
     reader = pd.read_excel if source["absolute_path"].lower().endswith(".xlsx") else pd.read_csv
     df = reader(source["absolute_path"])
     numeric = df.select_dtypes(include="number")
-    if numeric.shape[1] >= 2:
-        corr = numeric.corr().round(4)
+    preferred_numeric = [column for column in numeric.columns if not (str(column).lower() == "id" or str(column).lower().endswith("_id") or "uuid" in str(column).lower() or str(column).lower().endswith("_key") or str(column).lower().startswith("id_"))]
+    selected_columns = preferred_numeric if len(preferred_numeric) >= 2 else list(numeric.columns)
+    selected = numeric[selected_columns]
+    if selected.shape[1] >= 2:
+        corr = selected.corr().round(4)
         pairs = []
         columns = list(corr.columns)
         for i, left in enumerate(columns):
@@ -535,7 +627,7 @@ for source in sources:
         frames.append(
             {{
                 "file": source["relative_path"],
-                "numeric_columns": list(numeric.columns),
+                "numeric_columns": selected_columns,
                 "top_correlations": top,
             }}
         )
@@ -543,31 +635,25 @@ for source in sources:
         frames.append(
             {{
                 "file": source["relative_path"],
-                "numeric_columns": list(numeric.columns),
+                "numeric_columns": selected_columns,
                 "top_correlations": [],
-                "note": "Not enough numeric columns for correlation analysis.",
+                "note": "Not enough non-identifier numeric columns for correlation analysis.",
             }}
         )
 
-print("Correlation summary:")
 summary_line = None
 for frame in frames:
-    print(f"- {{frame['file']}} numeric columns: {{', '.join(frame['numeric_columns']) if frame['numeric_columns'] else 'none'}}")
     if frame.get("top_correlations"):
         top_pair = frame["top_correlations"][0]
         summary_line = f"strongest pair {{top_pair['left']}} vs {{top_pair['right']}} = {{top_pair['correlation']}} in {{frame['file']}}"
         for pair in frame["top_correlations"]:
             print(
-                f"  strongest pair {{pair['left']}} vs {{pair['right']}} = {{pair['correlation']}}"
+                f"Correlation between {{pair['left']}} and {{pair['right']}} = {{pair['correlation']}}"
             )
-    else:
-        print(f"  {{frame.get('note', 'No strong numeric relationships computed.')}}")
+    elif frame.get("numeric_columns"):
+        print(f"Numeric columns considered: {{', '.join(frame['numeric_columns'])}}")
 
-if len(sources) > 1:
-    common_columns = sorted(set.intersection(*[set((pd.read_excel(source['absolute_path']) if source['absolute_path'].lower().endswith('.xlsx') else pd.read_csv(source['absolute_path'])).columns) for source in sources]))
-    print("Common columns across files:", ", ".join(common_columns) if common_columns else "none")
-
-print(f"CORRELATIONS_SUMMARY: {{summary_line or 'not enough numeric overlap for correlation analysis'}}")
+print(f"CORRELATIONS_SUMMARY: {{summary_line or 'not enough non-identifier numeric overlap for correlation analysis'}}")
 """
 
 
@@ -593,20 +679,21 @@ for source in sources:
 
     categorical_columns = list(df.select_dtypes(exclude="number").columns)
     numeric_columns = list(df.select_dtypes(include="number").columns)
+    preferred_numeric = [column for column in numeric_columns if not (str(column).lower() == "id" or str(column).lower().endswith("_id") or "uuid" in str(column).lower() or str(column).lower().endswith("_key") or str(column).lower().startswith("id_"))]
 
     if categorical_columns:
         for column in categorical_columns[:2]:
             top = df[column].astype(str).value_counts(dropna=False).head(3)
             formatted = ", ".join(f"{{idx}}={{count}}" for idx, count in top.items())
             print(f"Top categories for {{column}}: {{formatted}}")
-    else:
-        print("Top categories: none")
 
     numeric_target = None
-    for candidate in ("rating", "views", "price"):
-        if candidate in df.columns:
+    for candidate in ("rating", "views", "price", "score", "amount", "total", "count"):
+        if candidate in preferred_numeric:
             numeric_target = candidate
             break
+    if numeric_target is None and preferred_numeric:
+        numeric_target = preferred_numeric[0]
     if numeric_target is None and numeric_columns:
         numeric_target = numeric_columns[0]
 
@@ -679,12 +766,14 @@ for source in sources:
     reader = pd.read_excel if source["absolute_path"].lower().endswith(".xlsx") else pd.read_csv
     df = reader(source["absolute_path"])
     numeric_columns = list(df.select_dtypes(include="number").columns)
-    if not numeric_columns:
+    preferred_numeric = [column for column in numeric_columns if not (str(column).lower() == "id" or str(column).lower().endswith("_id") or "uuid" in str(column).lower() or str(column).lower().endswith("_key") or str(column).lower().startswith("id_"))]
+    candidate_columns = preferred_numeric or numeric_columns
+    if not candidate_columns:
         print(f"File: {{source['relative_path']}}")
         print("No numeric columns available for outlier analysis.")
         print("")
         continue
-    target = "price" if "price" in df.columns else numeric_columns[0]
+    target = "price" if "price" in candidate_columns else candidate_columns[0]
     series = df[target].dropna()
     if series.empty:
         print(f"File: {{source['relative_path']}}")
@@ -757,7 +846,39 @@ if not found:
 """
 
 
+def _build_shape_dtypes_fallback_code(sources: list[dict]) -> str:
+    source_specs = [
+        {
+            "name": source["name"],
+            "relative_path": source["relative_path"],
+            "absolute_path": source["absolute_path"],
+        }
+        for source in sources
+    ]
+    return f"""
+import pandas as pd
+
+sources = {source_specs!r}
+summary_line = None
+for source in sources:
+    reader = pd.read_excel if source["absolute_path"].lower().endswith(".xlsx") else pd.read_csv
+    df = reader(source["absolute_path"])
+    print(f"File: {{source['relative_path']}}")
+    print(f"Rows: {{df.shape[0]}}")
+    print(f"Columns: {{df.shape[1]}}")
+    dtype_preview = ", ".join(f"{{column}}={{dtype}}" for column, dtype in list(df.dtypes.astype(str).items())[:6])
+    print(f"Dtypes: {{dtype_preview}}")
+    print("")
+    if summary_line is None:
+        summary_line = f"Rows: {{df.shape[0]}}; Columns: {{df.shape[1]}} in {{source['relative_path']}}"
+
+print(f"SHAPE_DTYPES_SUMMARY: {{summary_line or 'unable to summarize dataset shape'}}")
+"""
+
+
 def _fallback_section_code(section: str, sources: list[dict]) -> str | None:
+    if section == "shape/dtypes":
+        return _build_shape_dtypes_fallback_code(sources)
     if section == "correlations":
         return _build_correlations_fallback_code(sources)
     if section == "distributions":
