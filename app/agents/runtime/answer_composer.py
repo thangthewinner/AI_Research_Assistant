@@ -1,7 +1,20 @@
 from __future__ import annotations
 
 
-def compose_final_answer(run_result: dict, artifact_manifest: dict) -> str:
+def _labels(language: str | None) -> dict[str, str]:
+    if language == "vi":
+        return {
+            "key_findings": "Phát hiện chính:",
+            "artifacts": "Tệp kết quả:",
+        }
+    return {
+        "key_findings": "Key findings:",
+        "artifacts": "Artifacts:",
+    }
+
+
+def compose_final_answer(run_result: dict, artifact_manifest: dict, language: str | None = None) -> str:
+    labels = _labels(language)
     status = run_result.get("status", "failed")
     output = run_result.get("output", {}) or {}
     summary = output.get("summary", "") or ""
@@ -21,14 +34,15 @@ def compose_final_answer(run_result: dict, artifact_manifest: dict) -> str:
         lines.append(summary.strip())
 
     key_findings = output.get("key_findings") or []
-    if key_findings and "Key findings:" not in summary:
+    key_findings_label = labels["key_findings"]
+    if key_findings and key_findings_label not in summary:
         lines.append("")
-        lines.append("Key findings:")
+        lines.append(key_findings_label)
         lines.extend(f"- {finding}" for finding in key_findings)
 
     if ready_paths:
         lines.append("")
-        lines.append("Artifacts:")
+        lines.append(labels["artifacts"])
         lines.extend(f"- {path}" for path in ready_paths)
 
     composed = "\n".join(lines).strip()

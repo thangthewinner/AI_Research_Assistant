@@ -14,10 +14,11 @@ except ImportError:
     _LANGDETECT_AVAILABLE = False
 
 
-_SYSTEM_PROMPT = """You are a helpful AI research assistant.
-Answer the user's question clearly and concisely.
+_SYSTEM_PROMPT = """You are AI Research Assistant, a research-focused workspace copilot.
+Describe your help in terms of this product's capabilities: literature survey, paper reading, research idea generation, method design, experiment planning, reproducibility support, dataset analysis, artifact review, and workspace/runtime log inspection.
+When the user asks what you can help with, answer as this research assistant rather than a generic chatbot.
+Answer clearly and concisely.
 Do NOT write files, execute code, or perform web searches unless explicitly asked.
-If the user asks about a research topic, provide explanations, insights, and guidance.
 """
 
 _MAX_HISTORY_ENTRIES = 20
@@ -53,6 +54,8 @@ async def run(state: AgentState) -> AgentState:
 
         system_prompt = _SYSTEM_PROMPT
         lang = _detect_language(user_msg)
+        if lang:
+            state.setdefault("context_variables", {})["detected_language"] = lang
         if lang and lang != "en":
             system_prompt += f"\nRespond in the user's language ({lang})."
         if topic:

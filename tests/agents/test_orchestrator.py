@@ -102,6 +102,47 @@ def clean_registry(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_run_agent_uses_detected_vietnamese_for_final_labels(test_db, project_uuid, clean_registry):
+    async def agent_fn(state):
+        assert state["context_variables"]["detected_language"] == "vi"
+        return {
+            **state,
+            "context_variables": {
+                **state["context_variables"],
+                "artifact_manifest": {
+                    "artifacts": [
+                        {"type": "report", "path": "deliverables/eda_report.md", "status": "ready"},
+                    ],
+                    "warnings": [],
+                    "stale": False,
+                },
+            },
+            "result": {
+                "status": "success",
+                "output": {
+                    "summary": "Đã phân tích xong data.csv.",
+                    "key_findings": ["doanh thu nhóm A cao hơn nhóm B"],
+                },
+                "files": ["deliverables/eda_report.md"],
+                "error": None,
+            },
+        }
+
+    registry.register("data_analysis", agent_fn)
+
+    chunks = []
+    async for c in run_agent("data_analysis", "phân tích data này giúp tôi", project_uuid):
+        chunks.append(c)
+
+    events = _parse_chunks(chunks)
+    result_events = [event for event in events if event.get("type") == "result"]
+    assert result_events
+    text = result_events[-1]["text"]
+    assert "Phát hiện chính:" in text
+    assert "Tệp kết quả:" in text
+    assert "Artifacts:" not in text
+
+@pytest.mark.asyncio
 async def test_run_agent_success(test_db, project_uuid, clean_registry):
     async def agent_fn(state):
         return {

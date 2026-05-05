@@ -7,6 +7,7 @@ import pytest
 
 from app.agents.analysis.data_analysis import (
     _execute_sections,
+    _build_success_summary,
     _extract_evidence_metrics,
     _extract_section_finding,
     _rank_section_findings,
@@ -31,6 +32,34 @@ def _base_state() -> dict:
         "result": None,
         "retry_count": 0,
     }
+
+
+
+def test_build_success_summary_uses_vietnamese_labels():
+    summary = _build_success_summary(
+        "data.csv",
+        [{"section": "distributions", "success": True}],
+        {"artifacts": [{"path": "deliverables/eda_report.md", "status": "ready"}]},
+        "deep_eda",
+        [
+            {
+                "section": "distributions",
+                "finding": "doanh thu nhóm A cao hơn nhóm B",
+                "confidence": "high",
+                "interpretation": "Chênh lệch đủ lớn để ưu tiên kiểm tra theo nhóm.",
+            }
+        ],
+        ["Chỉ có một lát cắt dữ liệu."],
+        ["So sánh thêm theo thời gian."],
+        "vi",
+    )
+
+    assert "Đã phân tích xong data.csv." in summary
+    assert "Insight có bằng chứng mạnh nhất:" in summary
+    assert "Diễn giải:" in summary
+    assert "Giới hạn quan trọng:" in summary
+    assert "Hướng phân tích tiếp theo:" in summary
+    assert "Top grounded insights:" not in summary
 
 
 @pytest.mark.asyncio

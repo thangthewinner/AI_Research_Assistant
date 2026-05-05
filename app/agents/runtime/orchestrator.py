@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from app.agents.runtime.state import AgentState
 from app.agents.analysis.analysis_intent import classify_analysis_intent, has_tabular_data_context
+from app.agents.discovery.ask_agent import _detect_language
 from app.agents.runtime.answer_composer import compose_final_answer
 from app.agents.runtime.capabilities import evaluate_agent_request
 from app.agents.runtime.router import is_agent_route, is_auto_route, route_request
@@ -212,6 +213,9 @@ async def run_agent(
     requested_agent = agent_name.lstrip("@").replace("-", "_") or "auto"
     extra_context = extra_context or {}
     session_id = str(extra_context.get("session_id") or project_uuid)
+    detected_language = extra_context.get("detected_language") or _detect_language(task_input)
+    if detected_language:
+        extra_context = {**extra_context, "detected_language": detected_language}
 
     db = get_db()
     db.execute(
@@ -711,6 +715,7 @@ async def run_agent(
                 "artifact_manifest",
                 {"artifacts": [], "warnings": [], "stale": False},
             ),
+            language=state.get("context_variables", {}).get("detected_language"),
         )
         log_event(project_uuid, agent_name=state["agent_name"], step="complete", event_type="agent_complete", status=final["status"], workspace_root=workspace_root)
         yield _emit_runtime_log(

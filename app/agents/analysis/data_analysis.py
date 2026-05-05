@@ -530,6 +530,34 @@ def _build_insight_report(section_findings: list[dict], analysis_limitations: li
     }
 
 
+def _summary_labels(language: str | None) -> dict[str, str]:
+    if language == "vi":
+        return {
+            "completed": "Đã phân tích xong {dataset}.",
+            "mode": "Chế độ yêu cầu: {intent_label}.",
+            "sections": "Mục phân tích thành công: {success}/{total}.",
+            "artifacts": "Tệp kết quả sẵn sàng: {artifact_count}.",
+            "top_insights": "Insight có bằng chứng mạnh nhất:",
+            "interpretation": "Diễn giải:",
+            "key_findings": "Phát hiện chính:",
+            "limitations": "Giới hạn quan trọng:",
+            "next_cuts": "Hướng phân tích tiếp theo:",
+            "failed_sections": "Mục cần xem lại: {failed_sections}.",
+        }
+    return {
+        "completed": "Analysis completed for {dataset}.",
+        "mode": "Requested mode: {intent_label}.",
+        "sections": "Sections succeeded: {success}/{total}.",
+        "artifacts": "Artifacts ready: {artifact_count}.",
+        "top_insights": "Top grounded insights:",
+        "interpretation": "Interpretation:",
+        "key_findings": "Key findings:",
+        "limitations": "Important limitations:",
+        "next_cuts": "Recommended next cuts:",
+        "failed_sections": "Sections needing review: {failed_sections}.",
+    }
+
+
 def _build_success_summary(
     dataset: str,
     sections: list[dict],
@@ -538,51 +566,53 @@ def _build_success_summary(
     section_findings: list[dict] | None = None,
     analysis_limitations: list[str] | None = None,
     recommended_next_cuts: list[str] | None = None,
+    language: str | None = None,
 ) -> str:
     success_sections = [item for item in sections if item.get("success")]
     failed_sections = [item.get("section", "unknown") for item in sections if not item.get("success")]
     artifact_count = len(_ready_artifact_paths(manifest))
+    labels = _summary_labels(language)
 
     intent_label = (analysis_intent or "deep_eda").replace("_", " ")
     lines = [
-        f"Analysis completed for {dataset}.",
-        f"Requested mode: {intent_label}.",
-        f"Sections succeeded: {len(success_sections)}/{len(sections)}.",
-        f"Artifacts ready: {artifact_count}.",
+        labels["completed"].format(dataset=dataset),
+        labels["mode"].format(intent_label=intent_label),
+        labels["sections"].format(success=len(success_sections), total=len(sections)),
+        labels["artifacts"].format(artifact_count=artifact_count),
     ]
 
     findings = section_findings or []
     if findings:
         lines.append("")
-        lines.append("Top grounded insights:")
+        lines.append(labels["top_insights"])
         for item in findings[:3]:
             confidence = item.get("confidence", "medium")
             lines.append(f"- [{confidence}] {item.get('section', 'section')}: {item.get('finding', '')}")
             interpretation = item.get("interpretation", "")
             if interpretation:
-                lines.append(f"  Interpretation: {interpretation}")
+                lines.append(f"  {labels['interpretation']} {interpretation}")
     else:
         key_findings = _extract_key_findings(success_sections)
         if key_findings:
             lines.append("")
-            lines.append("Key findings:")
+            lines.append(labels["key_findings"])
             lines.extend(f"- {finding}" for finding in key_findings)
 
     if analysis_limitations:
         lines.append("")
-        lines.append("Important limitations:")
+        lines.append(labels["limitations"])
         for limitation in analysis_limitations[:3]:
             lines.append(f"- {limitation}")
 
     if recommended_next_cuts:
         lines.append("")
-        lines.append("Recommended next cuts:")
+        lines.append(labels["next_cuts"])
         for item in recommended_next_cuts[:3]:
             lines.append(f"- {item}")
 
     if failed_sections:
         lines.append("")
-        lines.append(f"Sections needing review: {', '.join(failed_sections)}.")
+        lines.append(labels["failed_sections"].format(failed_sections=", ".join(failed_sections)))
 
     return "\n".join(lines)
 
@@ -1974,6 +2004,7 @@ async def run(state: AgentState) -> AgentState:
             section_findings,
             analysis_limitations,
             recommended_next_cuts,
+            cv.get("detected_language"),
         )
         findings = _extract_key_findings(sections)
         files = _ready_artifact_paths(artifact_manifest)
